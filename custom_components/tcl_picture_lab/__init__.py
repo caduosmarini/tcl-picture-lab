@@ -6,25 +6,30 @@ PLATFORMS = ["number", "select", "sensor"]
 async def async_setup_entry(hass, entry):
     from datetime import datetime, timezone
     from homeassistant.helpers import entity_registry as er
+    from homeassistant.helpers.event import async_track_state_change_event
 
-    from .const import CONF_ADB_ENTITY, CONF_ADB_ENTRY_ID, CONF_ADB_UNIQUE_ID, CONF_ENABLE_WRITES, CONF_INPUT_MAP, CONF_SIGNAL_SENSOR
+    from .const import CONF_ADB_ENTRY_ID, CONF_ADB_UNIQUE_ID, CONF_ENABLE_WRITES, CONF_INPUT_MAP, CONF_SIGNAL_SENSOR
     from .coordinator import PictureCoordinator
     from .protocol import PictureController, REFERENCE_PROFILE
     from .transport import HomeAssistantADB
     from .source_probe import SourceProbe, parse_input_map
 
-    entity_id = entry.data[CONF_ADB_ENTITY]
+    registry = er.async_get(hass)
 
-    def identity_check():
-        entity = er.async_get(hass).async_get(entity_id)
-        return bool(
+    def resolve_entity_id():
+        entity_id = registry.async_get_entity_id("media_player", "androidtv", entry.data[CONF_ADB_UNIQUE_ID])
+        entity = registry.async_get(entity_id) if entity_id else None
+        if (
             entity
             and entity.platform == "androidtv"
             and entity.unique_id == entry.data[CONF_ADB_UNIQUE_ID]
             and entity.config_entry_id == entry.data[CONF_ADB_ENTRY_ID]
-        )
+            and not entity.disabled_by
+        ):
+            return entity_id
+        return None
 
-    shell = HomeAssistantADB(hass, entity_id, identity_check)
+    shell = HomeAssistantADB(hass, resolve_entity_id)
 
     async def signal_provider(source, raw_input):
         entity = entry.options.get(CONF_SIGNAL_SENSOR)
@@ -40,7 +45,7 @@ async def async_setup_entry(hass, entry):
         hass,
         PictureController(shell, REFERENCE_PROFILE),
         entry.options.get(CONF_ENABLE_WRITES, entry.data.get(CONF_ENABLE_WRITES, False)),
-        entity_id,
+        resolve_entity_id,
         entry,
         SourceProbe(shell, parse_input_map(entry.options.get(CONF_INPUT_MAP, "{}")), signal_provider),
     )
@@ -48,6 +53,49 @@ async def async_setup_entry(hass, entry):
     await coordinator.async_load_presets()
     await coordinator.async_config_entry_first_refresh()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    watched_entity_id = None
+    unsubscribe_state = None
+
+    async def adb_state_changed(event):
+        old_state = event.data["old_state"]
+        new_state = event.data["new_state"]
+        # ADB responses also update HA attributes. Only availability transitions
+        # should trigger an additional read, never each command response.
+        old_value = old_state.state if old_state else None
+        new_value = new_state.state if new_state else None
+        if old_value != new_value and not (coordinator.state_is_active(old_state) and coordinator.state_is_active(new_state)):
+            await coordinator.async_request_refresh()
+
+    def bind_state_listener():
+        nonlocal watched_entity_id, unsubscribe_state
+        current = resolve_entity_id()
+        if current == watched_entity_id:
+            return False
+        if unsubscribe_state is not None:
+            unsubscribe_state()
+        watched_entity_id = current
+        unsubscribe_state = async_track_state_change_event(hass, current, adb_state_changed) if current else None
+        return True
+
+    async def registry_changed(event):
+        if bind_state_listener():
+            await coordinator.async_request_refresh()
+
+    def remove_state_listener():
+        if unsubscribe_state is not None:
+            unsubscribe_state()
+
+    bind_state_listener()
+    entry.async_on_unload(remove_state_listener)
+    entry.async_on_unload(hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, registry_changed))
+
+    # The entity may have changed while the initial refresh/platforms were loading.
+    current_state = hass.states.get(watched_entity_id) if watched_entity_id else None
+    if (watched_entity_id, current_state.state if current_state else None) != (
+        coordinator.data["adb_entity_id"], coordinator.data["adb_entity_state"]
+    ):
+        await coordinator.async_request_refresh()
     return True
 
 

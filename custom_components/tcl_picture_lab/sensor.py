@@ -59,6 +59,9 @@ class PictureStatus(CoordinatorEntity, SensorEntity):
     def extra_state_attributes(self):
         observation = self.coordinator.observation
         return {
+            "adb_entity_id": self.coordinator.data["adb_entity_id"],
+            "adb_entity_state": self.coordinator.data["adb_entity_state"],
+            "screen_confirmed_on": self.coordinator.data["screen_confirmed_on"],
             "display_jar_sha256": self.coordinator.data["fingerprint"],
             "writes_enabled": self.coordinator.writes_enabled,
             "raw_input": observation.input.raw_input if observation else None,

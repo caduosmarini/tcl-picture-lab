@@ -20,11 +20,11 @@ LOGGER = logging.getLogger(__name__)
 
 
 class PictureCoordinator(DataUpdateCoordinator):
-    def __init__(self, hass, controller, writes_enabled, entity_id, entry, source_probe):
+    def __init__(self, hass, controller, writes_enabled, resolve_entity_id, entry, source_probe):
         super().__init__(hass, LOGGER, name=DOMAIN, update_interval=timedelta(seconds=60), config_entry=entry)
         self.controller = controller
         self.writes_enabled = writes_enabled
-        self.entity_id = entity_id
+        self.resolve_entity_id = resolve_entity_id
         self.probe = source_probe
         self.device_info = DeviceInfo(
             identifiers={(DOMAIN, entry.entry_id)}, manufacturer="TCL", name="TCL Picture Lab"
@@ -39,10 +39,25 @@ class PictureCoordinator(DataUpdateCoordinator):
         if data is not None:
             self.presets = PresetCollection.from_data(data)
 
+    @staticmethod
+    def state_is_active(state):
+        return state is not None and state.state not in ("off", "standby", "unavailable", "unknown")
+
+    @property
+    def adb_state(self):
+        entity_id = self.resolve_entity_id()
+        return self.hass.states.get(entity_id) if entity_id else None
+
     @property
     def adb_active(self):
-        state = self.hass.states.get(self.entity_id)
-        return state is not None and state.state not in ("off", "unavailable", "unknown")
+        state = self.adb_state
+        if self.state_is_active(state):
+            return True
+        return bool(
+            state and state.state == "off" and self.data
+            and self.data["adb_entity_id"] == self.resolve_entity_id()
+            and self.data["screen_confirmed_on"]
+        )
 
     @property
     def observation(self):
@@ -50,7 +65,10 @@ class PictureCoordinator(DataUpdateCoordinator):
 
     @property
     def direct_available(self):
-        return bool(self.writes_enabled and self.observation and self.observation.current_identified)
+        return bool(
+            self.writes_enabled and self.adb_active
+            and self.observation and self.observation.current_identified
+        )
 
     @property
     def preset_names(self):
@@ -62,13 +80,38 @@ class PictureCoordinator(DataUpdateCoordinator):
     async def _observe(self):
         if not self.adb_active:
             raise ContextError("A entidade ADB está indisponível ou desligada.")
+        if self.adb_state.state == "off" and not await self.probe.screen_on():
+            raise ContextError("A TV não confirmou que a tela está ligada.")
         return await self.probe.observe(lambda: self.controller.read("picture_mode"))
 
+    async def _check_power(self, result, state):
+        """Distinguish a sleeping panel from an idle Android media session."""
+        if self.state_is_active(state):
+            return True
+        if state.state == "off":
+            result["screen_confirmed_on"] = await self.probe.screen_on()
+            if result["screen_confirmed_on"]:
+                return True
+        result["status"] = f"adb_{state.state}"
+        return False
+
     async def _read_all(self):
-        result = {"status": "adb_unavailable", "values": {}, "fingerprint": None, "observation": None}
-        if not self.adb_active:
+        entity_id = self.resolve_entity_id()
+        state = self.hass.states.get(entity_id) if entity_id else None
+        result = {
+            "status": "adb_unavailable", "values": {}, "fingerprint": None, "observation": None,
+            "adb_entity_id": entity_id, "adb_entity_state": state.state if state else None,
+            "screen_confirmed_on": None,
+        }
+        if entity_id is None:
+            result["status"] = "adb_entity_not_linked"
+            return result
+        if state is None:
+            result["status"] = "adb_state_missing"
             return result
         try:
+            if not await self._check_power(result, state):
+                return result
             result["fingerprint"] = await self.controller.identify()
             source_before = await self.probe.observe_source()
             result["observation"] = PictureObservation(source_before, None)
@@ -76,6 +119,11 @@ class PictureCoordinator(DataUpdateCoordinator):
             source_after = await self.probe.observe_source()
             if source_before != source_after:
                 raise ContextError("A entrada ou o sinal mudou durante a leitura dos ajustes.")
+            current = self.hass.states.get(entity_id)
+            if self.resolve_entity_id() != entity_id or not current:
+                raise ContextError("O vínculo ADB mudou durante a leitura.")
+            if not await self._check_power(result, current):
+                return result
             result["observation"] = PictureObservation(source_after, values.get("picture_mode"))
             result["values"] = values
         except (DisplayError, TransportError, ContextError) as error:
@@ -96,8 +144,10 @@ class PictureCoordinator(DataUpdateCoordinator):
             raise ContextError("Ajustes bloqueados ou entrada atual não identificada.")
 
         async def guard():
-            if not self.adb_active or await self.probe.observe_source() != expected.input:
-                raise ContextError("A entrada ou sinal mudou antes do ajuste.")
+            if not self.adb_active or not await self.probe.screen_on():
+                raise ContextError("A TV não confirmou que a tela está ligada antes do ajuste.")
+            if await self.probe.observe_source() != expected.input or not self.adb_active:
+                raise ContextError("A entrada, o sinal ou a disponibilidade mudou antes do ajuste.")
 
         actual = await self.controller.set(
             setting, value, expected_picture_mode=expected.picture_mode, guard=guard

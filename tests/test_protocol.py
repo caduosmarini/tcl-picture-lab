@@ -63,6 +63,18 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(protocol.parse_parcel(
             "Result: Parcel(\n  0x00000000: 00000000 00000032 '....2...'\n)"), 50)
 
+    def test_android_scalar_dumps_across_picture_range(self):
+        for value in range(101):
+            # Android prints printable bytes literally, including 0x27 (apostrophe).
+            character = chr(value) if value >= 32 else "."
+            words = f"00000000 {value:08x}"
+            preview = f"....{character}..."
+            with self.subTest(value=value):
+                inline = f"Result: Parcel(\t{words}   '{preview}')"
+                offset = f"Result: Parcel(\t\n  0x00000000: {words}   '{preview}        '\n)"
+                self.assertEqual(protocol.parse_parcel(inline), value)
+                self.assertEqual(protocol.parse_parcel(offset), value)
+
     def test_failures(self):
         for malformed in (
             "",
@@ -71,6 +83,14 @@ class ParserTests(unittest.TestCase):
             "Result: Parcel(00000000)",
             "warning 00000000 00000001",
             "Result: Parcel(00000000 00000001)\nERROR",
+            "Result: Parcel(00000000 00000027   '....'...)",
+            "Result: Parcel(00000000 00000027   '....'...'' )",
+            "Result: Parcel(00000000 00000027   '....'...' ERROR)",
+            "Result: Parcel(00000000 00000027   '....\n...')",
+            "Result: Parcel(00000000 00000027   '....\t...')",
+            "Result: Parcel(00000000 00000027   '....'...'\n0x00000008: 00000000)",
+            "Result: Parcel(00000001 00000027   '....'...')",
+            "Result: Parcel(00000000 00000028   '....'...')",
         ):
             with self.subTest(malformed=malformed), self.assertRaises(protocol.DisplayError):
                 protocol.parse_parcel(malformed)

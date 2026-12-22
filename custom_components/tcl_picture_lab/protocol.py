@@ -90,23 +90,26 @@ def parse_parcel(response: str) -> int:
     match = re.fullmatch(r"\s*Result:\s*Parcel\((.*?)\)\s*", response, flags=re.DOTALL)
     if match is None:
         raise DisplayError("Expected a Binder Parcel response")
-    body = match.group(1).strip()
-    if body.startswith("0x"):
-        lines = body.splitlines()
-        first = re.fullmatch(
-            r"\s*0x00000000:\s*([0-9a-fA-F]{8})\s+([0-9a-fA-F]{8})(?:\s+[0-9a-fA-F]{8})*(?:\s+'[^'\r\n]*')?\s*",
-            lines[0],
-        )
-        if first is None or len(lines) != 1:
-            raise DisplayError("Invalid Binder Parcel first line")
-        status, value = first.group(1, 2)
-    else:
-        scalar = re.fullmatch(r"([0-9a-fA-F]{8})\s+([0-9a-fA-F]{8})(?:\s+[0-9a-fA-F]{8})*(?:\s+'[^'\r\n]*')?", body)
-        if scalar is None:
-            raise DisplayError("Invalid scalar Binder Parcel")
-        status, value = scalar.group(1, 2)
+    scalar = re.fullmatch(
+        r"(?:0x00000000:[ \t]*)?([0-9a-fA-F]{8}(?:[ \t]+[0-9a-fA-F]{8})+)"
+        r"(?:[ \t]+'([\x20-\x7e]+)')?",
+        match.group(1).strip(),
+    )
+    if scalar is None:
+        raise DisplayError("Invalid scalar Binder Parcel")
+    words = scalar.group(1).split()
+    status, value = words[:2]
     if int(status, 16) != 0:
         raise DisplayError(f"Binder rejected operation with status {status}")
+    # Binder prints the little-endian bytes literally, even an embedded quote.
+    # A dump may also use dots for every byte and pad the last row with spaces.
+    preview = scalar.group(2)
+    if preview is not None:
+        payload = b"".join(int(word, 16).to_bytes(4, "little") for word in words)
+        expected = "".join(chr(byte) if 32 <= byte < 127 else "." for byte in payload)
+        masked = "." * len(payload)
+        if preview not in (expected, expected.ljust(16), masked, masked.ljust(16)):
+            raise DisplayError("Invalid Binder Parcel ASCII preview")
     return int(value, 16)
 
 

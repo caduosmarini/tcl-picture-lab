@@ -12,7 +12,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         self.entity = "media_player.tcl_test_adb"
         self.call = AsyncMock()
         self.hass = SimpleNamespace(services=SimpleNamespace(async_call=self.call))
-        self.bridge = HomeAssistantADB(self.hass, self.entity, lambda: True)
+        self.bridge = HomeAssistantADB(self.hass, lambda: self.entity)
 
     async def test_target_and_response_are_explicit(self):
         self.call.return_value = {self.entity: {"adb_response": "  Result: Parcel(00000000 00000028) "}}
@@ -24,10 +24,21 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_changed_entity_cannot_run_commands(self):
-        bridge = HomeAssistantADB(self.hass, self.entity, lambda: False)
+        bridge = HomeAssistantADB(self.hass, lambda: None)
         with self.assertRaises(TransportError):
             await bridge("getprop ro.product.device")
         self.call.assert_not_awaited()
+
+    async def test_rename_during_command_rejects_response(self):
+        original_id = self.entity
+
+        async def renamed_during_call(*args, **kwargs):
+            self.entity = "media_player.renamed_adb"
+            return {original_id: {"adb_response": "G08"}}
+
+        self.call.side_effect = renamed_during_call
+        with self.assertRaises(TransportError):
+            await self.bridge("getprop ro.product.device")
 
     async def test_missing_or_unrelated_response_is_rejected(self):
         for data in (None, {}, {"other": {"adb_response": "bad"}}, {self.entity: {"adb_response": ""}}):

@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from custom_components.tcl_picture_lab.context import VideoContext
 from custom_components.tcl_picture_lab.protocol import PictureController
-from custom_components.tcl_picture_lab.source_probe import INPUT_PROPERTY, SourceProbe
+from custom_components.tcl_picture_lab.source_probe import INPUT_PROPERTY, POWER_COMMAND, SourceProbe
 from test_protocol import FakeShell
 
 
@@ -55,10 +55,19 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.tv = FakeShell()
         self.raw = "HW15"
         self.signal = "sdr"
+        self.screen_on = True
         self.hass = SimpleNamespace(states={"media_player.test_adb": SimpleNamespace(state="idle")}, storage={})
         self.entry = SimpleNamespace(entry_id="test")
+        self.entity_id = "media_player.test_adb"
 
         async def shell(command):
+            if command == POWER_COMMAND:
+                if not self.screen_on:
+                    return "mWakefulness=Asleep\nmScreenState=OFF"
+                return (
+                    "mWakefulness=Awake\nmWakefulnessChanging=false\n"
+                    "Display Power Controllers: size=1\nmScreenState=ON\nmScreenReady=true"
+                )
             if command == INPUT_PROPERTY:
                 return self.raw
             return await self.tv(command)
@@ -69,7 +78,7 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.controller = PictureController(shell)
         self.probe = SourceProbe(shell, {"HW15": "HDMI1", "HW16": "HDMI2"}, signal_provider)
         self.coordinator_class = load_coordinator()
-        self.coordinator = self.coordinator_class(self.hass, self.controller, True, "media_player.test_adb", self.entry, self.probe)
+        self.coordinator = self.coordinator_class(self.hass, self.controller, True, lambda: self.entity_id, self.entry, self.probe)
         await self.refresh()
 
     async def refresh(self):
@@ -77,6 +86,73 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
 
     def setter_calls(self):
         return [command for command in self.tv.commands if command.startswith("service call tcl_tv_display 100 ")]
+
+    async def test_unlinked_and_off_diagnostics_recover_without_writes(self):
+        self.tv.commands.clear()
+        self.entity_id = None
+        await self.refresh()
+        self.assertEqual(self.coordinator.data["status"], "adb_entity_not_linked")
+        self.assertEqual(self.tv.commands, [])
+        self.entity_id = "media_player.renamed_adb"
+        await self.refresh()
+        self.assertEqual(self.coordinator.data["status"], "adb_state_missing")
+        self.hass.states[self.entity_id] = SimpleNamespace(state="off")
+        self.screen_on = False
+        await self.refresh()
+        self.assertEqual(self.coordinator.data["status"], "adb_off")
+        self.assertEqual(self.tv.commands, [])
+        self.assertFalse(self.coordinator.direct_available)
+        self.hass.states[self.entity_id].state = "playing"
+        self.screen_on = True
+        self.probe.input_map.clear()
+        await self.refresh()
+        self.assertEqual(self.coordinator.data["status"], "context_incomplete")
+        self.assertEqual(self.coordinator.data["adb_entity_id"], self.entity_id)
+        self.assertEqual(self.coordinator.data["adb_entity_state"], "playing")
+        self.assertEqual(self.coordinator.observation.input.raw_input, "HW15")
+        self.assertTrue(self.coordinator.data["values"])
+        self.assertFalse(self.coordinator.direct_available)
+        self.assertEqual(self.setter_calls(), [])
+
+    async def test_off_with_live_screen_requires_fresh_evidence_for_writes(self):
+        self.hass.states[self.entity_id].state = "off"
+        await self.refresh()
+        self.assertTrue(self.coordinator.data["screen_confirmed_on"])
+        self.assertTrue(self.coordinator.direct_available)
+        await self.coordinator.async_set_picture_value("backlight", 45)
+        self.assertEqual(self.tv.values["backlight"], 45)
+        self.screen_on = False
+        with self.assertRaises(HAError):
+            await self.coordinator.async_set_picture_value("backlight", 46)
+        self.assertEqual(len(self.setter_calls()), 1)
+        self.assertFalse(self.coordinator.direct_available)
+
+    async def test_standby_or_lost_transport_never_triggers_binder(self):
+        for state in ("standby", "unavailable", "unknown"):
+            self.hass.states[self.entity_id].state = state
+            self.tv.commands.clear()
+            await self.refresh()
+            self.assertEqual(self.coordinator.data["status"], f"adb_{state}")
+            self.assertEqual(self.tv.commands, [])
+            self.assertFalse(self.coordinator.direct_available)
+
+    async def test_power_change_in_last_source_check_blocks_setter(self):
+        observe_source = self.probe.observe_source
+        calls = 0
+
+        async def turn_off_on_last_check():
+            nonlocal calls
+            calls += 1
+            if calls == 3:
+                self.hass.states[self.entity_id].state = "off"
+                self.screen_on = False
+            return await observe_source()
+
+        self.probe.observe_source = turn_off_on_last_check
+        with self.assertRaises(HAError):
+            await self.coordinator.async_set_picture_value("backlight", 45)
+        self.assertEqual(calls, 3)
+        self.assertEqual(self.setter_calls(), [])
 
     async def test_different_signal_presets_survive_reload_and_apply(self):
         self.tv.values["backlight"] = 35
@@ -86,7 +162,7 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.tv.values["backlight"] = 80
         await self.refresh()
         await self.coordinator.async_save_preset("Cinema", selected_settings=["backlight"])
-        self.coordinator = self.coordinator_class(self.hass, self.controller, True, "media_player.test_adb", self.entry, self.probe)
+        self.coordinator = self.coordinator_class(self.hass, self.controller, True, lambda: self.entity_id, self.entry, self.probe)
         await self.coordinator.async_load_presets()
         self.tv.values["backlight"] = 50
         await self.refresh()

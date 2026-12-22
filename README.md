@@ -1,21 +1,21 @@
-# TCL Picture Lab 0.2.0
+# TCL Picture Lab 0.2.1
 
 Integração experimental e independente para ajustar a imagem de TVs TCL no Home Assistant usando a integração Android Debug Bridge. O componente reutiliza a entidade ADB configurada no HA e a resposta síncrona de `androidtv.adb_command`.
 
 ![Ícone do TCL Picture Lab](custom_components/tcl_picture_lab/brand/icon.png)
 
-> **Estado experimental:** os controles foram exercitados com simuladores. A instalação em Home Assistant real e os ajustes em uma TV física ainda aguardam validação. A escrita vem desabilitada por padrão.
+> **Estado experimental.** Em uma TCL G08 com Android 14 e firmware V632, foram testadas as dez leituras e uma alteração reversível na iluminação do painel via ADB. Os demais controles de escrita e os perfis automáticos ainda requerem validação física. A escrita vem desabilitada por padrão.
 
 ## Requisitos
 
 - Home Assistant **2026.10.0 ou posterior**, pois essa versão passou a oferecer respostas síncronas para `androidtv.adb_command`. Consulte a [implementação oficial nessa versão](https://github.com/home-assistant/core/blob/2026.10.0/homeassistant/components/androidtv/services.py).
 - Home Assistant 2026.10 com HACS instalado, ou Home Assistant 2026.11+ com o Marketplace integrado e acesso ao GitHub configurado.
 - TV TCL com Google TV/Android TV, acesso ADB autorizado e uma entidade `media_player` da integração oficial [Android Debug Bridge](https://www.home-assistant.io/integrations/androidtv/). Uma entidade do Google Cast não fornece o transporte necessário.
-- Firmware e assinatura do JAR compatíveis com o perfil de referência. O perfil documentado pela comunidade corresponde à família G08, Android 14. A compatibilidade com outros firmwares, incluindo V632, ainda não foi demonstrada.
+- Firmware e assinatura do JAR compatíveis com o perfil de referência. O perfil documentado pela comunidade corresponde à família G08, Android 14. O JAR verificado em uma unidade V632 corresponde ao perfil. A integração confere o JAR, o dispositivo e a versão do Android em cada lote de leituras e antes de cada escrita.
 
 ## Instalação pelo HACS ou Marketplace
 
-Depois que o repositório [TCL Picture Lab](https://github.com/caduosmarini/tcl-picture-lab) estiver público:
+O repositório personalizado está disponível no [GitHub](https://github.com/caduosmarini/tcl-picture-lab).
 
 **Home Assistant 2026.10 com HACS**
 
@@ -23,7 +23,7 @@ Depois que o repositório [TCL Picture Lab](https://github.com/caduosmarini/tcl-
 2. Informe `https://github.com/caduosmarini/tcl-picture-lab`, escolha a categoria **Integração** (Integration) e adicione o repositório.
 3. Abra **TCL Picture Lab**, escolha **Download** e reinicie o Home Assistant.
 4. Vá para **Configurações > Dispositivos e serviços > Adicionar integração**, procure TCL Picture Lab e selecione a entidade Android Debug Bridge da TV.
-5. Mantenha a opção de escrita desabilitada até confirmar firmware e leituras. Nas opções da integração, configure somente os IDs de entrada efetivamente verificados e, se houver, o sensor de sinal.
+5. Mantenha a opção de escrita desabilitada até confirmar firmware e leituras. Nas opções, deixe o mapa em `{}` para reconhecimento automático de HDMI e selecione um sensor de sinal validado se houver.
 
 **Home Assistant 2026.11 ou posterior**
 
@@ -34,7 +34,7 @@ Depois que o repositório [TCL Picture Lab](https://github.com/caduosmarini/tcl-
 
 Para atualizar, use o HACS ou Marketplace e reinicie o HA quando solicitado. Para remover, primeiro exclua a entrada TCL Picture Lab em Dispositivos e serviços, depois remova o download no HACS ou Marketplace e reinicie quando solicitado. Os perfis são armazenados no Home Assistant e podem permanecer em seu armazenamento local após a remoção. A instalação manual também é possível copiando `custom_components/tcl_picture_lab` para `custom_components` da configuração do HA e reiniciando.
 
-A instalação por repositório personalizado será possível após a publicação, mesmo antes de uma eventual inclusão no catálogo padrão do HACS. O Marketplace integrado desde 2026.11 usa o mesmo catálogo do HACS. A inclusão no catálogo tem processo próprio de revisão. Consulte o [Marketplace integrado](https://www.home-assistant.io/integrations/marketplace/) para detalhes. Consulte a [documentação de repositórios personalizados](https://www.hacs.xyz/docs/faq/custom_repositories/) e os [requisitos de inclusão no catálogo](https://www.hacs.xyz/docs/publish/include/).
+A instalação por URL independe da inclusão no catálogo padrão do HACS. O Marketplace integrado desde 2026.11 usa o mesmo catálogo do HACS. A inclusão no catálogo tem processo próprio de revisão. Consulte o [Marketplace integrado](https://www.home-assistant.io/integrations/marketplace/) para detalhes. Consulte a [documentação de repositórios personalizados](https://www.hacs.xyz/docs/faq/custom_repositories/) e os [requisitos de inclusão no catálogo](https://www.hacs.xyz/docs/publish/include/).
 
 ## O que foi implementado
 
@@ -68,7 +68,9 @@ Exemplo conceitual para a Apple TV, supondo que ela esteja na HDMI1. Os números
 
 O componente disponibiliza sensores de entrada, formato, aplicativo e modo ativos, com diagnóstico do ID bruto. Os controles diretos atuam somente no contexto corrente. A seleção de perfis disponibiliza apenas os nomes do contexto completo identificado, e corresponde aos valores efetivamente lidos. Um perfil pode ser definido e removido do armazenamento mesmo com outra entrada ativa. Ele somente é enviado à TV quando a entrada, o sinal e o modo correspondem ao solicitado.
 
-O protocolo utiliza `getprop sys.tcl.inputid` para observar a entrada ativa e o getter Binder 27 para observar o modo de imagem. O ID bruto deve ser conferido fisicamente antes de criar o mapa de entradas nas opções da integração. Exemplo de formato para o mapa, usando IDs de outro firmware da família G08: `{"HDMI1":["HW15"],"HDMI2":["HW16"],"HDMI3":["HW17"],"HDMI4":["HW18","HDMI400008"]}`. A configuração inicial é vazia porque essa correspondência ainda não foi medida na V632. IDs alternativos de CEC só devem ser cadastrados após confirmação da porta correspondente.
+O componente consulta `sys.tcl.inputid` e o modo de imagem atual. Com o mapa vazio (`{}`), procura o identificador completo do serviço de entrada TCL no registro `tv_input` do Android. Para portas físicas, exige a associação do hardware à porta HDMI. Para dispositivos CEC, também exige que os endereços lógico e físico da fonte ativa coincidam com o alias e com a porta registrada no serviço HDMI. Uma mudança durante a consulta invalida a leitura. Se faltar confirmação, a entrada fica desconhecida.
+
+Para limitar o controle a entradas cadastradas ou identificar outras fontes, configure um mapa JSON com sufixos conferidos na sua TV, como `{"HDMI1":["HW15"],"HDMI3":["HW17","HDMI300004"]}`. Os IDs são ilustrativos. Um mapa preenchido tem precedência e desativa a detecção automática das demais entradas.
 
 Não foi encontrada referência auditada que informe o formato HDMI efetivamente ativo na V632. O componente aceita um sensor do próprio HA, selecionado nas opções, que reporte `SDR`, `HDR10`, `HDR10+`, `Dolby Vision` ou `HLG`. Esse sensor deve ser validado para a fonte de vídeo ativa e reportar com intervalo inferior a 120 segundos. Quando estiver ausente, desatualizado ou inválido, o formato é `unknown`. A capacidade HDR do painel, o ajuste HDR do menu e o sinal reproduzido são informações distintas. Uma lista de formatos suportados não fornece o formato ativo. O componente jamais converte `unknown` em SDR.
 
@@ -104,9 +106,21 @@ O componente não usa `applyType=1` para aplicar indiscriminadamente a todos os 
 
 O serviço privado da TCL usa números de transação que podem mudar entre versões. O perfil de referência corresponde ao JAR auditado pelo projeto JJGantt/google-tv, a um dispositivo G08 e Android 14. O SHA-256 documentado do JAR é `c14f5ea2d1374ab5a6abeae0c6bbfa15a6a0129a12aad7908332c62fc44a4600`. A verificação acontece antes das leituras Binder e de cada ajuste. Firmware desconhecido interrompe as operações Binder. O componente registra o diagnóstico e o SHA-256 mesmo quando o perfil não corresponde.
 
-O perfil de referência tem documentação pública de terceiros. Sua compatibilidade com o firmware V632 ainda depende de uma coleta ADB e da assinatura real do JAR. Se a assinatura divergir, é necessário auditar os códigos de transação e os valores dessa versão antes de definir um novo `DisplayProfile`. Uma assinatura recém-observada, por si só, não prova a compatibilidade.
+A unidade V632 testada apresentou o mesmo hash, dispositivo e versão do Android do perfil de referência. Se a assinatura divergir, é necessário auditar as transações e os valores da versão correspondente antes de definir outro perfil.
 
 Uma escrita exige que a opção de ajustes esteja habilitada, que o perfil seja compatível e que o controle tenha uma leitura válida. O comando é verificado por nova leitura. Uma resposta divergente gera erro. Ajustes repetidos para o mesmo valor não geram uma nova escrita. O componente não reproduz teclas para navegar em menus.
+
+## Diagnóstico de conexão ADB
+
+O diagnóstico informa `adb_entity_id` (a entidade Android Debug Bridge resolvida no registro) e `adb_entity_state` (o estado observado no início da leitura). O vínculo é resolvido pela identidade estável registrada na configuração, inclusive após renomear a entidade. Substituir a entrada de configuração ADB requer novo vínculo, pois o componente não assume que a nova entrada aponta para a mesma TV.
+
+- `adb_entity_not_linked`: a configuração original não resolve uma entidade ADB habilitada e correspondente.
+- `adb_state_missing`: a entidade registrada ainda não tem estado no Home Assistant.
+- `adb_off` indica que o reprodutor reportou `off` e a TV não confirmou uma tela ativa e estável. O Android pode reportar o reprodutor desligado durante a exibição de HDMI. Nesse caso, o Picture Lab verifica a energia e a tela por ADB, sem enviar comandos de ativação. O atributo `screen_confirmed_on` mostra o resultado dessa verificação, ou fica vazio se ela não foi necessária.
+- `adb_unknown`, `adb_standby` e `adb_unavailable` suspendem as consultas. A integração acompanha mudanças de disponibilidade e mantém a atualização periódica de 60 segundos.
+- `context_incomplete` indica que todas as leituras foram realizadas e que algum dado do contexto ainda está ausente. Se a entrada e o modo estiverem confirmados, os controles manuais autorizados ficam disponíveis. Os perfis e a curva de luz exigem também o sinal ativo e, para aplicativos, o pacote em primeiro plano.
+
+Antes de cada ajuste, o componente exige confirmação de tela ligada, confere novamente a entrada e o sinal e valida o vínculo ADB. Consulte a [documentação da integração Android Debug Bridge](https://www.home-assistant.io/integrations/androidtv/#custom-state-detection) para detalhes sobre a detecção do estado de reprodução.
 
 ## Testes offline
 
@@ -116,9 +130,9 @@ No Windows, usando Python já disponível, executar dentro desta pasta:
 python -B -m unittest discover -s tests -v
 ```
 
-Nesta versão, 63 testes automatizados passaram no Python 3.13. Eles abrangem a estrutura do pacote para HACS, metadados, traduções, ícones e ciclo de configuração simulado, além dos testes de protocolo anteriores, a detecção e validação de entrada, aliases CEC confirmados, formatos desconhecidos, armazenamento e recarga de perfis independentes, bloqueio por mudança de HDMI ou modo, falha parcial, curva ambiente, e testes da coordenação usando serviço Home Assistant e TV emulados. Os arquivos Python, JSON e YAML também passaram por análise sintática.
+A suíte cobre o pacote para HACS, o vínculo ADB após renomeações, a recuperação da tela ativa em HDMI, a rejeição de fontes ambíguas, a validação do firmware e das respostas Binder, a troca de contexto durante ajustes e a persistência de perfis.
 
-As respostas de ADB e do serviço HA são simuladas nos testes. O Home Assistant real, seu fluxo de configuração, os controles da interface e a TV física ainda não foram executados ou instalados. A assinatura utilizada em teste é a assinatura publicada do perfil de referência injetada no simulador, não uma medição do firmware V632.
+Os testes automatizados usam respostas simuladas de ADB e do Home Assistant. A validação em equipamento físico é descrita a seguir.
 
 ## Validação em uma TV física
 

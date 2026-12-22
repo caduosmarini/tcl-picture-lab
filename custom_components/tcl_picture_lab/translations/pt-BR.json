@@ -14,7 +14,7 @@
     "step": {
       "init": {
         "title": "Entradas, sinal e permissão de ajustes",
-        "description": "Informe apenas IDs de entrada observados e confirmados fisicamente, em JSON. O sensor de sinal é opcional e deve informar o formato ativo (SDR, HDR10, HDR10+, Dolby Vision ou HLG), não os formatos suportados.",
+        "description": "Use {} para detectar HDMI pelos registros da TV ou informe um mapa JSON de IDs confirmados. Um mapa preenchido limita o controle às entradas cadastradas. O sensor de sinal é opcional e deve informar o formato ativo (SDR, HDR10, HDR10+, Dolby Vision ou HLG), não os formatos suportados.",
         "data": {"enable_writes": "Autorizar ajustes para assinatura auditada", "input_map": "Mapa de entradas confirmado (JSON)", "signal_sensor": "Sensor validado do formato de vídeo ativo"}
       }
     },

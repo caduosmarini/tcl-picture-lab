@@ -2,8 +2,8 @@ import unittest
 
 from custom_components.tcl_picture_lab.context import ContextError
 from custom_components.tcl_picture_lab.source_probe import (
-    APP_COMMAND, INPUT_PROPERTY, SourceProbe, ambient_backlight, input_identifier,
-    normalize_signal, parse_input_map,
+    APP_COMMAND, HDMI_COMMAND, INPUT_PROPERTY, SourceProbe, ambient_backlight,
+    hdmi_source, input_identifier, normalize_signal, parse_input_map, screen_is_on,
 )
 
 
@@ -48,6 +48,57 @@ class SourceTests(unittest.IsolatedAsyncioTestCase):
         observation = await self.probe.observe(self.mode)
         self.assertFalse(observation.current_identified)
         self.assertEqual(observation.input.raw_input, self.raw)
+
+    async def test_hardware_mapping_requires_live_port_and_matching_source(self):
+        hardware = "TvInputHardwareInfo {id=15, type=9, audio_type=0, hdmi_port=1, cable_connection_status=2}"
+        ports = f"{hardware}\n15: {self.raw}\n{self.raw}"
+        self.assertEqual(hdmi_source(self.raw, ports), "HDMI1")
+        self.assertEqual(hdmi_source(self.raw, ports.replace("id=15", "id=18")), "unknown")
+        self.assertEqual(hdmi_source(self.raw, ports.replace("15: ", "16: ")), "unknown")
+        self.assertEqual(hdmi_source(self.raw, hardware + "\n" + ports), "unknown")
+        with self.assertRaises(ContextError):
+            hdmi_source(self.raw, ports + "\nHW16")
+
+    async def test_cec_does_not_guess_from_alias_or_replace_explicit_map(self):
+        self.raw = "com.tcl.tvinput/.TvPassThroughService/HDMI100004"
+        ports = (
+            f"4: {self.raw}\n"
+            "port_id: 1, type: HDMI_OUT, address: 0x1000, cec: true\n"
+            "mActiveSource: (0x04, 0x1000)\n"
+            f"{self.raw}"
+        )
+        self.assertEqual(hdmi_source(self.raw, ports), "HDMI1")
+        for incomplete in (
+            ports.replace("0x04", "0x08"),
+            ports.replace("address: 0x1000", "address: 0x4000"),
+            ports.replace("0x04, 0x1000", "0x04, 0x3000"),
+            ports.replace("4: ", "8: "),
+            self.raw,
+        ):
+            self.assertEqual(hdmi_source(self.raw, incomplete), "unknown")
+        self.assertEqual((await self.probe.observe_source()).source, "unknown")
+        self.assertNotIn(HDMI_COMMAND, self.calls)
+
+    async def test_missing_input_does_not_invent_context(self):
+        self.raw = "unknown"
+        observation = await self.probe.observe(self.mode)
+        self.assertIsNone(observation.input.raw_input)
+        self.assertFalse(observation.current_identified)
+        self.assertEqual(self.calls, ["getprop sys.tcl.inputid unknown"] * 2)
+
+    def test_screen_must_be_awake_stable_and_unambiguous(self):
+        on = (
+            "mWakefulness=Awake\n  mWakefulnessChanging=false\n"
+            "Display Power Controllers: size=1\n  mScreenState=ON\n  mScreenReady=true"
+        )
+        self.assertTrue(screen_is_on(on))
+        for invalid in (
+            on.replace("Awake", "Asleep"), on.replace("false", "true"),
+            on.replace("=ON", "=OFF"), on.replace("size=1", "size=2"),
+            on.replace("Ready=true", "Ready=false"), on + "\nmScreenState=OFF",
+            "mScreenState=ON", "Permission denied", "",
+        ):
+            self.assertFalse(screen_is_on(invalid))
 
     async def test_confirmed_cec_alias_and_apps(self):
         self.raw = "HDMI400008"

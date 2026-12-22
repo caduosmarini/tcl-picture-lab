@@ -1,0 +1,206 @@
+"""Exercise entry setup, ADB state events and sensor readings without a real TV."""
+
+import sys
+from types import ModuleType, SimpleNamespace
+import unittest
+from unittest.mock import AsyncMock, Mock, patch
+
+from custom_components.tcl_picture_lab import async_setup_entry
+from custom_components.tcl_picture_lab.const import (
+    CONF_ADB_ENTITY,
+    CONF_ADB_ENTRY_ID,
+    CONF_ADB_UNIQUE_ID,
+    CONF_ENABLE_WRITES,
+)
+from custom_components.tcl_picture_lab.protocol import SETTINGS
+from custom_components.tcl_picture_lab.source_probe import HDMI_COMMAND, INPUT_PROPERTY, POWER_COMMAND
+from test_coordinator import CoordinatorStub, HAError, StoreStub
+from test_protocol import FakeShell
+
+
+SCREEN_OFF = """mWakefulness=Asleep
+mWakefulnessChanging=false
+Display Power Controllers: size=1
+mScreenState=OFF
+mScreenReady=true"""
+SCREEN_ON = """mWakefulness=Awake
+mWakefulnessChanging=false
+Display Power Controllers: size=1
+mScreenState=ON
+mScreenReady=true"""
+
+
+class ImmediateCoordinator(CoordinatorStub):
+    """Run coordinator requests immediately, without HA's timer and debounce."""
+
+    async def async_request_refresh(self):
+        self.async_set_updated_data(await self._async_update_data())
+
+    async_config_entry_first_refresh = async_request_refresh
+
+
+class CoordinatorEntityStub:
+    available = True
+
+    def __init__(self, coordinator):
+        self.coordinator = coordinator
+
+
+class ADBRecoveryTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.tv = FakeShell()
+        self.responses = {POWER_COMMAND: SCREEN_OFF, INPUT_PROPERTY: "HW15"}
+        self.current = "media_player.renamed_tv"
+        self.entry = SimpleNamespace(
+            entry_id="picture_lab",
+            data={
+                CONF_ADB_ENTITY: "media_player.previous_tv",
+                CONF_ADB_ENTRY_ID: "adb_entry",
+                CONF_ADB_UNIQUE_ID: "original_tv",
+                CONF_ENABLE_WRITES: False,
+            },
+            options={},
+            async_on_unload=self.addCleanup,
+        )
+        tv_entity = SimpleNamespace(
+            entity_id=self.current, platform="androidtv", config_entry_id="adb_entry",
+            unique_id="original_tv", disabled_by=None,
+        )
+        lookup = {("media_player", "androidtv", "original_tv"): self.current}
+        registry = SimpleNamespace(
+            async_get_entity_id=lambda *key: lookup.get(key),
+            async_get={self.current: tv_entity}.get,
+        )
+        helpers = ModuleType("homeassistant.helpers")
+        helpers.entity_registry = SimpleNamespace(
+            async_get=lambda hass: registry,
+            EVENT_ENTITY_REGISTRY_UPDATED="entity_registry_updated",
+        )
+        self.track_state = Mock(return_value=Mock())
+        modules = {
+            "homeassistant": ModuleType("homeassistant"),
+            "homeassistant.helpers": helpers,
+            "homeassistant.helpers.device_registry": SimpleNamespace(DeviceInfo=dict),
+            "homeassistant.helpers.event": SimpleNamespace(async_track_state_change_event=self.track_state),
+            "homeassistant.helpers.storage": SimpleNamespace(Store=StoreStub),
+            "homeassistant.helpers.update_coordinator": SimpleNamespace(
+                DataUpdateCoordinator=ImmediateCoordinator, CoordinatorEntity=CoordinatorEntityStub,
+            ),
+            "homeassistant.exceptions": SimpleNamespace(HomeAssistantError=HAError),
+            "homeassistant.components.sensor": SimpleNamespace(SensorEntity=object),
+            "homeassistant.const": SimpleNamespace(EntityCategory=SimpleNamespace(DIAGNOSTIC="diagnostic")),
+        }
+        self.enterContext(patch.dict(sys.modules, modules))
+        self.call = AsyncMock(side_effect=self.adb_service)
+        self.addCleanup(self.check_read_only_calls)
+        self.hass = SimpleNamespace(
+            states={self.current: SimpleNamespace(state="off")},
+            storage={},
+            bus=SimpleNamespace(async_listen=Mock(return_value=Mock())),
+            services=SimpleNamespace(async_call=self.call),
+            config_entries=SimpleNamespace(async_forward_entry_setups=self.setup_sensors),
+        )
+        self.assertTrue(await async_setup_entry(self.hass, self.entry))
+        self.assertEqual(self.status.native_value, "adb_off")
+        self.assertIs(self.status.extra_state_attributes["screen_confirmed_on"], False)
+        self.assertFalse(self.status.extra_state_attributes["writes_enabled"])
+        self.assertEqual([call.args[2]["command"] for call in self.call.await_args_list], [POWER_COMMAND])
+
+    async def setup_sensors(self, entry, platforms):
+        from custom_components.tcl_picture_lab.sensor import (
+            ContextSensor, PictureSensor, PictureStatus, async_setup_entry as setup,
+        )
+
+        self.assertIn("sensor", platforms)
+        sensors = []
+        await setup(self.hass, entry, sensors.extend)
+        self.status = next(sensor for sensor in sensors if isinstance(sensor, PictureStatus))
+        self.source = next(sensor for sensor in sensors if isinstance(sensor, ContextSensor) and sensor.key == "source")
+        self.readings = {sensor.key: sensor for sensor in sensors if isinstance(sensor, PictureSensor)}
+
+    async def adb_service(self, domain, service, data, *, target, blocking, return_response):
+        command = data["command"]
+        response = self.responses[command] if command in self.responses else await self.tv(command)
+        return {self.current: {"adb_response": response}}
+
+    def check_read_only_calls(self):
+        # Check outside the service so transport exception handling cannot hide failures.
+        getters = {setting.getter for setting in SETTINGS.values()}
+        for call in self.call.await_args_list:
+            domain, service, data = call.args
+            self.assertEqual((domain, service), ("androidtv", "adb_command"))
+            self.assertEqual(call.kwargs["target"], {"entity_id": self.current})
+            self.assertTrue(call.kwargs["blocking"] and call.kwargs["return_response"])
+            command = data["command"]
+            if command.startswith("service call"):
+                self.assertIn(int(command.split()[3]), getters)
+            elif command not in (POWER_COMMAND, HDMI_COMMAND):
+                self.assertTrue(command.startswith(("getprop ", "sha256sum ")))
+
+    async def change_state(self, value):
+        hass, entity_id, callback = self.track_state.call_args.args
+        self.assertIs(hass, self.hass)
+        self.assertEqual(entity_id, self.current)
+        previous = hass.states[entity_id]
+        current = hass.states[entity_id] = SimpleNamespace(state=value)
+        await callback(SimpleNamespace(data={"entity_id": entity_id, "old_state": previous, "new_state": current}))
+
+    async def test_playing_restores_readings_with_stale_id_and_empty_input_map(self):
+        self.responses[POWER_COMMAND] = SCREEN_ON
+        await self.change_state("playing")
+        self.assertEqual(self.status.native_value, "context_incomplete")
+        attributes = self.status.extra_state_attributes
+        self.assertEqual(attributes["adb_entity_id"], self.current)
+        self.assertEqual(attributes["adb_entity_state"], "playing")
+        self.assertEqual(attributes["display_jar_sha256"], self.tv.sha)
+        self.assertEqual(attributes["raw_input"], "HW15")
+        self.assertFalse(attributes["context_verified"])
+        self.assertCountEqual(attributes["confirmed_readings"], SETTINGS)
+        self.assertTrue(self.readings["backlight"].available)
+        self.assertEqual(self.readings["backlight"].native_value, self.tv.values["backlight"])
+
+        self.responses[POWER_COMMAND] = SCREEN_OFF
+        await self.change_state("off")
+        self.assertFalse(self.readings["backlight"].available)
+        self.assertEqual(self.status.extra_state_attributes["confirmed_readings"], [])
+
+    async def test_off_player_on_awake_hdmi_tv_recovers_on_periodic_refresh(self):
+        raw = "com.tcl.tvinput/.TvPassThroughService/HDMI300004"
+        self.responses[POWER_COMMAND] = SCREEN_ON
+        self.responses[INPUT_PROPERTY] = raw
+        self.responses[HDMI_COMMAND] = (
+            f"4: {raw}\n"
+            "port_id: 3, type: HDMI_IN, address: 0x3000, cec: true\n"
+            "mActiveSource: (0x04, 0x3000)\n"
+            f"{raw}"
+        )
+        await self.entry.runtime_data.async_request_refresh()
+        attributes = self.status.extra_state_attributes
+        self.assertEqual(attributes["adb_entity_state"], "off")
+        self.assertIs(attributes["screen_confirmed_on"], True)
+        self.assertEqual(attributes["raw_input"], raw)
+        self.assertEqual(self.source.native_value, "HDMI3")
+        self.assertEqual(attributes["display_jar_sha256"], self.tv.sha)
+        self.assertCountEqual(attributes["confirmed_readings"], SETTINGS)
+        self.assertTrue(self.readings["backlight"].available)
+        self.assertEqual(self.readings["backlight"].native_value, self.tv.values["backlight"])
+        self.assertFalse(attributes["context_verified"])
+        self.assertFalse(self.entry.runtime_data.direct_available)
+
+        self.responses[POWER_COMMAND] = SCREEN_OFF
+        previous_calls = self.call.await_count
+        await self.entry.runtime_data.async_request_refresh()
+        self.assertEqual(self.call.await_count, previous_calls + 1)
+        self.assertEqual(self.call.await_args.args[2]["command"], POWER_COMMAND)
+        self.assertFalse(self.readings["backlight"].available)
+        self.assertIs(self.status.extra_state_attributes["screen_confirmed_on"], False)
+
+    async def test_unknown_firmware_prevents_binder_access_on_wake(self):
+        self.tv.sha = "f" * 64
+        self.responses[POWER_COMMAND] = SCREEN_ON
+        await self.change_state("playing")
+        attributes = self.status.extra_state_attributes
+        self.assertEqual(attributes["display_jar_sha256"], self.tv.sha)
+        self.assertEqual(attributes["confirmed_readings"], [])
+        self.assertFalse(self.readings["backlight"].available)
+        self.assertFalse(any(cmd.startswith("service call") for cmd in self.tv.commands))

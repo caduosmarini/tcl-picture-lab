@@ -8,8 +8,57 @@ from dataclasses import dataclass
 
 from .context import ContextError, SOURCES, SIGNALS, VideoContext
 
-INPUT_PROPERTY = "getprop sys.tcl.inputid"
-APP_COMMAND = "dumpsys window windows"
+INPUT_PROPERTY = "getprop sys.tcl.inputid unknown"
+APP_COMMAND = "dumpsys window displays | grep 'mCurrentFocus=' || echo unknown"
+POWER_COMMAND = (
+    "dumpsys power | grep -E '^[[:space:]]*mWakefulness(Changing)?='; "
+    "dumpsys display | grep -E '^[[:space:]]*(Display Power Controllers:|mScreenState=|mScreenReady=)'"
+)
+HDMI_COMMAND = (
+    r"dumpsys tv_input | grep -E '^[[:space:]]*(TvInputHardwareInfo .*hdmi_port=|"
+    r"[0-9]+: com\.tcl\.tvinput/\.TvPassThroughService/(HDMI|HW))'; "
+    "dumpsys hdmi_control | grep -E '^[[:space:]]*(port_id:|mActiveSource:)'; "
+    + INPUT_PROPERTY
+)
+TCL_HDMI = re.compile(r"com\.tcl\.tvinput/\.TvPassThroughService/(HW\d+|HDMI[0-9A-Fa-f]{6})")
+
+
+def screen_is_on(response: str) -> bool:
+    """Require a stable, awake TV with exactly one active display controller."""
+    return [line.strip() for line in response.splitlines() if line.strip()] == [
+        "mWakefulness=Awake",
+        "mWakefulnessChanging=false",
+        "Display Power Controllers: size=1",
+        "mScreenState=ON",
+        "mScreenReady=true",
+    ]
+
+
+def hdmi_source(raw: str, response: str) -> str:
+    """Correlate a TCL input with Android's hardware or active CEC port."""
+    lines = [line.strip() for line in response.splitlines() if line.strip()]
+    if not lines or lines[-1] != raw:
+        raise ContextError("A entrada mudou durante a identificação da porta HDMI.")
+    ids = [line.split(": ", 1)[0] for line in lines if line.endswith(": " + raw)]
+    if len(ids) != 1 or not ids[0].isdecimal():
+        return "unknown"
+    input_id = int(ids[0])
+    suffix = raw.rsplit("/", 1)[-1]
+    if suffix == f"HW{input_id}":
+        ports = re.findall(
+            rf"TvInputHardwareInfo \{{id={input_id}, type=9, [^}}\n]*hdmi_port=([1-4]),", response
+        )
+    else:
+        active = re.findall(r"mActiveSource: \(0x([\da-fA-F]+), 0x([\da-fA-F]{4})\)", response)
+        if len(active) != 1:
+            return "unknown"
+        logical, physical = (int(value, 16) for value in active[0])
+        if logical != input_id or suffix.upper() != f"HDMI{physical:04X}{logical:02X}":
+            return "unknown"
+        ports = re.findall(
+            rf"port_id: ([1-4]), type: \w+, address: 0x{physical:04x},", response, re.IGNORECASE
+        )
+    return f"HDMI{ports[0]}" if len(ports) == 1 else "unknown"
 
 
 def parse_input_map(raw: str) -> dict[str, str]:
@@ -44,13 +93,11 @@ def input_identifier(value: str) -> str | None:
 
 
 def foreground_app(value: str) -> str | None:
-    for line in value.splitlines():
-        if "mCurrentFocus=" not in line:
-            continue
-        match = re.search(r"\b([A-Za-z][A-Za-z0-9_.]+)/(?:\.?[A-Za-z0-9_.$]+)\b", line)
-        if match:
-            return match.group(1)
-    return None
+    focused = [line for line in value.splitlines() if "mCurrentFocus=" in line]
+    if len(focused) != 1:
+        return None
+    match = re.search(r"\b([A-Za-z][A-Za-z0-9_.]+)/(?:\.?[A-Za-z0-9_.$]+)\b", focused[0])
+    return match.group(1) if match else None
 
 
 def normalize_signal(value: str | None) -> str:
@@ -92,9 +139,14 @@ class SourceProbe:
         self.input_map = dict(input_map)
         self.signal_provider = signal_provider
 
+    async def screen_on(self) -> bool:
+        return screen_is_on(await self.shell(POWER_COMMAND))
+
     async def observe_source(self) -> SourceObservation:
         raw = input_identifier(await self.shell(INPUT_PROPERTY))
         source = self.input_map.get(raw.rsplit("/", 1)[-1], "unknown") if raw else "unknown"
+        if raw and not self.input_map and TCL_HDMI.fullmatch(raw):
+            source = hdmi_source(raw, await self.shell(HDMI_COMMAND))
         app = foreground_app(await self.shell(APP_COMMAND)) if source == "apps" else None
         signal = normalize_signal(await self.signal_provider(source, raw))
         return SourceObservation(raw, source, signal, app)
