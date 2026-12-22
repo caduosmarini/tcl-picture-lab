@@ -25,6 +25,7 @@ class SourceEntityTests(unittest.IsolatedAsyncioTestCase):
         self.coordinator = SimpleNamespace(
             device_info={},
             adb_active=True,
+            writes_enabled=False,
             observation=SimpleNamespace(
                 current_identified=True, input=SimpleNamespace(source="HDMI2"),
             ),
@@ -33,6 +34,7 @@ class SourceEntityTests(unittest.IsolatedAsyncioTestCase):
         entry = SimpleNamespace(entry_id="test_entry", runtime_data=self.coordinator)
         self.entities = []
         await platform.async_setup_entry(None, entry, self.entities.extend)
+        self.entities = [entity for entity in self.entities if isinstance(entity, platform.ActiveSource)]
         self.assertCountEqual([entity.source for entity in self.entities], SOURCES)
 
     def test_only_current_source_is_on(self):

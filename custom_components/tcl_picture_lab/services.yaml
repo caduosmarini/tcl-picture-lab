@@ -92,6 +92,24 @@ define_preset:
           min: 0
           max: 3
           mode: box
+temporary_backlight:
+  name: Ajustar temporariamente a iluminação do painel
+  description: Solicita à TV que aplique o nível ao modo de imagem atual sem salvar o ajuste.
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: tcl_picture_lab
+    level:
+      name: Nível de iluminação
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 1
+          mode: slider
 ambient_backlight:
   name: Brilho conforme luz ambiente
   description: Calcula a iluminação do painel a partir de um sensor de lux e do contexto explícito; aplica apenas diferenças acima do mínimo configurado.

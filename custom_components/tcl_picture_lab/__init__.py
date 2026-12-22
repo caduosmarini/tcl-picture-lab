@@ -1,6 +1,6 @@
 """Home Assistant integration for an audited TCL picture-service profile."""
 
-PLATFORMS = ["binary_sensor", "number", "select", "sensor"]
+PLATFORMS = ["binary_sensor", "button", "number", "select", "sensor", "switch"]
 
 
 async def async_setup_entry(hass, entry):

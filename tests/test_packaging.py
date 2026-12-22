@@ -73,7 +73,9 @@ class PackagingTests(unittest.TestCase):
 
     def test_platform_modules_exist(self):
         integration = importlib.import_module(f"custom_components.{DOMAIN}")
-        self.assertEqual(set(integration.PLATFORMS), {"binary_sensor", "number", "select", "sensor"})
+        self.assertCountEqual(
+            integration.PLATFORMS, ("binary_sensor", "button", "number", "select", "sensor", "switch")
+        )
         for platform in integration.PLATFORMS:
             self.assertTrue((COMPONENT / f"{platform}.py").is_file(), platform)
 

@@ -5,7 +5,10 @@ from homeassistant.const import EntityCategory
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import LABELS
+from .extra_entities import sensors
 from .protocol import SETTINGS
+
+_EXPERIMENTAL = ("picture_mode", "blue_light_filter", "auto_light", "audio_route", "audio_only")
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -18,6 +21,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
         for key, setting in SETTINGS.items()
         if not setting.writable or not coordinator.writes_enabled
     )
+    entities.extend(sensors(coordinator, entry.entry_id))
     async_add_entities(entities)
 
 
@@ -63,12 +67,22 @@ class PictureStatus(CoordinatorEntity, SensorEntity):
             "adb_entity_state": self.coordinator.data["adb_entity_state"],
             "screen_confirmed_on": self.coordinator.data["screen_confirmed_on"],
             "display_jar_sha256": self.coordinator.data["fingerprint"],
+            "extra_error": self.coordinator.data.get("extra_error"),
+            "light_status": self.coordinator.data.get("extras", {}).get("light_status"),
             "writes_enabled": self.coordinator.writes_enabled,
             "raw_input": observation.input.raw_input if observation else None,
             "context_verified": bool(observation and observation.video_context.known),
             "confirmed_readings": list(self.coordinator.data["values"]),
             "documented_writes": [key for key, spec in self.coordinator.controller.profile.settings.items() if spec.writable],
-            "unverified_controls": ["picture_mode", "black_level", "hue", "saturation", "sharpness", "color_temperature", "blue_light_filter", "hdr", "local_dimming", "motion", "native_adaptive_brightness", "screen_only"],
+            "experimental_controls": list(_EXPERIMENTAL),
+            "unverified_controls": [
+                *_EXPERIMENTAL, "contrast", "dynamic_contrast", "color_space",
+                "hdmi", "wake_on_play", "standby_on_sleep",
+            ],
+            "unsupported_controls": [
+                "black_level", "hue", "saturation", "sharpness", "color_temperature",
+                "hdr", "local_dimming", "motion", "native_adaptive_brightness",
+            ],
             "matching_presets": list(self.coordinator.preset_names),
             "saved_preset_contexts": [{"name": item["name"], **item["context"]} for item in self.coordinator.presets.to_data()["presets"]],
             "last_preset_result": self.coordinator.last_preset_result,

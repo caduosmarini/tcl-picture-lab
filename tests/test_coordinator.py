@@ -4,13 +4,41 @@ import importlib
 import sys
 import unittest
 from types import ModuleType, SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
+from custom_components.tcl_picture_lab import audio, hdmi, shortcuts
 from custom_components.tcl_picture_lab.context import VideoContext
+from custom_components.tcl_picture_lab.features import EXTRA_COMMAND
 from custom_components.tcl_picture_lab.protocol import PictureController
 from custom_components.tcl_picture_lab.sleep_timer import READ_TIMER
-from custom_components.tcl_picture_lab.source_probe import HDMI_COMMAND, INPUT_PROPERTY, POWER_COMMAND, SourceProbe
+from custom_components.tcl_picture_lab.source_probe import (
+    HDMI_COMMAND, INPUT_PROPERTY, POWER_COMMAND, SourceProbe, ambient_backlight,
+)
+from custom_components.tcl_picture_lab.transport import TransportError
 from test_protocol import FakeShell
+
+
+EXTRA_OUTPUT = """TCL_HDMI
+  mIsCecAvailable: true
+  mSystemAudioActivated: false
+  mArcEstablished: true
+  hdmi_cec_enabled (int): 1 (default: 1) [modifiable]
+  tv_wake_on_one_touch_play (int): 0 (default: 1) [modifiable]
+  tv_send_standby_on_sleep (int): 1 (default: 1) [modifiable]
+TvInputHardwareInfo {id=15, type=9, hdmi_port=1}
+15: com.tcl.tvinput/.TvPassThroughService/HW15
+com.tcl.tvinput/.TvPassThroughService/HW15: com.tcl.tvinput/.TvPassThroughService/HW15; state: 0
+TCL_AUDIO
+  Devices: speaker(2)
+tcl_sys_audio_balance=-2
+tcl_sys_audio_sound_mode=5
+TCL_LIGHT
+Light Sensor GT4315_DALS_Z1: last 50 events
+Light Sensor GT4315_DALS_Z1 0x00000000 | status: active | pending flush events 0
+ 49 (ts=101.223311, wall=15:00:01.223) 120.00, 2467.00, 0.00,
+ 50 (ts=102.222221, wall=15:00:02.222) 120.50, 2419.00, 0.00,
+102.60 324.00
+TCL_END"""
 
 
 class HAError(Exception):
@@ -62,11 +90,18 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.screen_on = True
         self.sleep_ms = 1139000
         self.sleep_changes = []
+        self.extra_output = EXTRA_OUTPUT
+        self.commands = []
         self.hass = SimpleNamespace(states={"media_player.test_adb": SimpleNamespace(state="idle")}, storage={})
         self.entry = SimpleNamespace(entry_id="test")
         self.entity_id = "media_player.test_adb"
 
         async def shell(command):
+            self.commands.append(command)
+            if command == EXTRA_COMMAND:
+                if isinstance(self.extra_output, TransportError):
+                    raise self.extra_output
+                return self.extra_output
             if command == READ_TIMER:
                 return (
                     f"0\n{self.sleep_ms}\n600000\nAttentive timeout: -1 ms\n"
@@ -103,6 +138,203 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
 
     def setter_calls(self):
         return [command for command in self.tv.commands if command.startswith("service call tcl_tv_display 100 ")]
+
+    async def test_optional_readings_are_batched_and_do_not_enable_auto_adjustment(self):
+        self.assertEqual(self.commands.count(EXTRA_COMMAND), 1)
+        self.assertLess(self.commands.index(READ_TIMER), self.commands.index(EXTRA_COMMAND))
+        self.assertFalse(self.coordinator.auto_light)
+        self.assertFalse(self.coordinator.data["extra_error"])
+        extras = self.coordinator.data["extras"]
+        self.assertEqual(extras["hdmi1"], "Conectada")
+        self.assertTrue(extras["arc"])
+        self.assertEqual(extras["audio_route"], audio.TV)
+        self.assertEqual(extras["balance"], -2)
+        self.assertEqual(extras["lux"], 120.5)
+        self.assertEqual(extras["light_status"], "ok")
+        self.assertTrue(self.coordinator.extra_available("audio_route"))
+        await self.refresh()
+        self.assertEqual(self.commands.count(EXTRA_COMMAND), 2)
+        self.assertEqual(self.setter_calls(), [])
+
+    async def test_media_inactive_during_operation_requires_fresh_screen_evidence(self):
+        from custom_components.tcl_picture_lab import shortcuts
+
+        async def media_idle():
+            self.hass.states[self.entity_id].state = "off"
+            return self.screen_on
+
+        with (patch.object(self.probe, "screen_on", side_effect=media_idle),
+              patch.object(shortcuts, "open_menu", new_callable=AsyncMock) as menu):
+            await self.coordinator.async_run_extra("sound_menu")
+            self.assertTrue(self.coordinator.data["screen_confirmed_on"])
+            self.screen_on = False
+            with self.assertRaises(HAError):
+                await self.coordinator.async_run_extra("sound_menu")
+            self.assertFalse(self.coordinator.adb_active)
+            menu.assert_awaited_once()
+
+    async def test_failed_optional_read_is_isolated_clears_old_values_and_recovers(self):
+        original = self.coordinator.data["values"].copy()
+        for output in (
+            TransportError("Sem resposta ADB."),
+            EXTRA_OUTPUT.removesuffix("TCL_END"),
+            EXTRA_OUTPUT.replace("TCL_AUDIO", "TCL_AUDIO\nTCL_AUDIO"),
+            EXTRA_OUTPUT.replace("TCL_LIGHT", "TCL_OTHER"),
+        ):
+            with self.subTest(output=output):
+                self.extra_output = output
+                await self.refresh()
+                data = self.coordinator.data
+                self.assertTrue(data["extra_error"])
+                self.assertIsNone(data["extras"].get("audio_route"))
+                self.assertIsNone(data["extras"].get("lux"))
+                self.assertFalse(self.coordinator.extra_available("audio_route"))
+                self.assertEqual(data["status"], "verified")
+                self.assertEqual(data["values"], original)
+                self.assertTrue(self.coordinator.sleep_available)
+                self.assertTrue(self.coordinator.direct_available)
+                self.extra_output = EXTRA_OUTPUT
+                await self.refresh()
+                self.assertFalse(self.coordinator.data["extra_error"])
+                self.assertEqual(self.coordinator.data["extras"]["audio_route"], audio.TV)
+
+    async def test_arc_link_alone_never_enables_audio_route_selection(self):
+        self.extra_output = EXTRA_OUTPUT.replace("Devices: speaker(2)", "other")
+        await self.refresh()
+        self.assertTrue(self.coordinator.data["extras"]["arc"])
+        self.assertIsNone(self.coordinator.data["extras"]["audio_route"])
+        self.assertFalse(self.coordinator.extra_available("audio_route"))
+        with patch.object(audio, "select_output", new_callable=AsyncMock) as select:
+            with self.assertRaises(HAError):
+                await self.coordinator.async_run_extra("audio_route", audio.ARC)
+            select.assert_not_awaited()
+
+    async def test_audio_selection_checks_power_and_refreshes_confirmed_route(self):
+        self.commands.clear()
+
+        async def change_route(shell, target):
+            self.assertTrue(self.coordinator.operation_lock.locked())
+            self.assertIs(shell, self.controller.shell)
+            self.assertIn(POWER_COMMAND, self.commands)
+            self.assertEqual(target, audio.ARC)
+            self.extra_output = EXTRA_OUTPUT.replace("Devices: speaker(2)", "Devices: hdmi_earc(40001)")
+            return target
+
+        with patch.object(audio, "select_output", side_effect=change_route) as select:
+            await self.coordinator.async_run_extra("audio_route", audio.ARC)
+            select.assert_awaited_once()
+        self.assertEqual(self.coordinator.data["extras"]["audio_route"], audio.ARC)
+        self.assertFalse(self.coordinator.operation_lock.locked())
+        self.assertEqual(self.setter_calls(), [])
+
+    async def test_audio_selection_denied_on_stale_permissions_binding_power_or_firmware(self):
+        for cause in ("disabled", "unlinked", "unavailable", "asleep", "firmware"):
+            with self.subTest(cause=cause), patch.object(audio, "select_output", new_callable=AsyncMock) as select:
+                self.commands.clear()
+                if cause == "disabled":
+                    self.coordinator.writes_enabled = False
+                elif cause == "unlinked":
+                    self.entity_id = None
+                elif cause == "unavailable":
+                    self.hass.states[self.entity_id].state = "unavailable"
+                elif cause == "asleep":
+                    self.screen_on = False  # media_player still reports idle
+                else:
+                    self.tv.sha = "f" * 64
+                with self.assertRaises(HAError):
+                    await self.coordinator.async_run_extra("audio_route", audio.ARC)
+                select.assert_not_awaited()
+                if cause == "asleep":
+                    self.assertIn(POWER_COMMAND, self.commands)
+                self.coordinator.writes_enabled = True
+                self.entity_id = "media_player.test_adb"
+                self.hass.states[self.entity_id].state = "idle"
+                self.screen_on = True
+                self.tv.sha = self.controller.profile.jar_sha256
+                await self.refresh()
+        self.assertEqual(self.setter_calls(), [])
+
+    async def test_shortcut_dispatch_separates_equalizer_from_menu_requests(self):
+        with (
+            patch.object(shortcuts, "open_menu", new_callable=AsyncMock) as menu,
+            patch.object(audio, "open_equalizer", new_callable=AsyncMock) as equalizer,
+        ):
+            await self.coordinator.async_run_extra("sound_menu")
+            menu.assert_awaited_once_with(self.controller.shell, "sound_menu")
+            equalizer.assert_not_awaited()
+            await self.coordinator.async_run_extra("equalizer_menu")
+            equalizer.assert_awaited_once_with(self.controller.shell)
+            with self.assertRaises(HAError):
+                await self.coordinator.async_run_extra("unknown_menu")
+            menu.assert_awaited_once()
+
+    async def test_hdmi_and_cec_dispatch_require_readable_ports_and_enabled_cec(self):
+        with (
+            patch.object(hdmi, "select_hdmi", new_callable=AsyncMock) as select,
+            patch.object(hdmi, "set_cec", new_callable=AsyncMock) as toggle,
+        ):
+            await self.coordinator.async_run_extra("hdmi", "HDMI1")
+            select.assert_awaited_once_with(self.controller.shell, self.probe, "HDMI1")
+            await self.coordinator.async_run_extra("wake_on_play", True)
+            toggle.assert_awaited_once_with(self.controller.shell, "wake_on_play", True)
+            self.extra_output = (
+                EXTRA_OUTPUT.replace("hdmi_port=1", "hdmi_port=0")
+                .replace("hdmi_cec_enabled (int): 1", "hdmi_cec_enabled (int): 0")
+            )
+            await self.refresh()
+            for key, value in (("hdmi", "HDMI1"), ("standby_on_sleep", False), ("wake_on_play", True)):
+                with self.assertRaises(HAError):
+                    await self.coordinator.async_run_extra(key, value)
+            select.assert_awaited_once()
+            toggle.assert_awaited_once()
+
+    async def test_temporary_backlight_does_not_request_persistence_or_accept_invalid_levels(self):
+        for level in (True, 36.5, -1, 101):
+            with self.assertRaises(HAError):
+                await self.coordinator.async_run_extra("temporary_backlight", level)
+        self.assertFalse(self.setter_calls())
+        await self.coordinator.async_run_extra("temporary_backlight", 36)
+        self.assertEqual(self.setter_calls(), ["service call tcl_tv_display 100 i32 0 i32 36 i32 0"])
+        self.assertEqual(self.coordinator.data["values"]["backlight"], 36)
+
+    async def test_auto_light_requires_fresh_unsaturated_sdr_and_can_be_disarmed_offline(self):
+        for signal, sample in (
+            ("unknown", EXTRA_OUTPUT), ("hdr10", EXTRA_OUTPUT),
+            ("sdr", EXTRA_OUTPUT.replace("120.50", "255.00")),
+            ("sdr", EXTRA_OUTPUT.replace("102.60", "110.00")),
+        ):
+            self.signal = signal
+            self.extra_output = sample
+            await self.refresh()
+            self.assertFalse(self.coordinator.extra_available("auto_light"))
+            with self.assertRaises(HAError):
+                await self.coordinator.async_run_extra("auto_light", True)
+        self.signal = "sdr"
+        self.extra_output = EXTRA_OUTPUT
+        await self.refresh()
+        await self.coordinator.async_run_extra("auto_light", True)
+        await self.refresh()
+        self.assertFalse(self.setter_calls())
+        await self.refresh()
+        target = ambient_backlight(120.5)
+        self.assertEqual(self.setter_calls(), [f"service call tcl_tv_display 100 i32 0 i32 {target} i32 0"])
+        self.assertEqual(self.coordinator.data["values"]["backlight"], target)
+        self.entity_id = None
+        await self.refresh()
+        self.commands.clear()
+        self.assertTrue(self.coordinator.extra_available("auto_light"))
+        await self.coordinator.async_run_extra("auto_light", False)
+        self.assertFalse(self.coordinator.auto_light)
+        self.assertEqual(self.commands, [])
+
+    async def test_auto_light_turns_off_if_screen_sleeps_before_adjustment(self):
+        await self.coordinator.async_run_extra("auto_light", True)
+        await self.refresh()
+        self.screen_on = False  # The ADB media player has not caught up yet.
+        await self.refresh()
+        self.assertFalse(self.coordinator.auto_light)
+        self.assertEqual(self.coordinator.data["extra_error"], "auto_light_stopped")
+        self.assertEqual(self.setter_calls(), [])
 
     async def test_sleep_timeout_confirmed_separately_from_picture_presets(self):
         self.signal = "unknown"

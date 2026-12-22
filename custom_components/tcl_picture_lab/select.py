@@ -5,6 +5,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import LABELS, OPTIONS
+from .extra_entities import selects
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -15,6 +16,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
             for key, labels in OPTIONS.items()
         ]
         entities.append(PresetSelect(coordinator, entry.entry_id))
+        entities.extend(selects(coordinator, entry.entry_id))
         async_add_entities(entities)
 
 

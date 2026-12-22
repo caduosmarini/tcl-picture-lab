@@ -1,170 +1,123 @@
-# TCL Picture Lab 0.2.2
+# TCL Picture Lab 0.3.0
 
-Integração experimental e independente para ajustar a imagem de TVs TCL no Home Assistant usando a integração Android Debug Bridge. O componente reutiliza a entidade ADB configurada no HA e a resposta síncrona de `androidtv.adb_command`.
+Integração experimental e independente para consultar e ajustar uma TV TCL pelo Home Assistant (HA). Usa a entidade da integração oficial [Android Debug Bridge](https://www.home-assistant.io/integrations/androidtv/) já configurada no HA. As consultas e os comandos são locais.
 
 ![Ícone do TCL Picture Lab](custom_components/tcl_picture_lab/brand/icon.png)
 
-> **Estado experimental.** Em uma TCL G08 com Android 14 e firmware V632, foram testadas as dez leituras e uma alteração reversível na iluminação do painel via ADB. Os demais controles de escrita e os perfis automáticos ainda requerem validação física. A escrita vem desabilitada por padrão.
+> **Ao atualizar da série 0.2**, revise a autorização nas opções. A mesma permissão passa a incluir som, troca de HDMI, sincronização HDMI-CEC e atalhos de menu. Novas instalações começam em modo de leitura. O brilho automático em SDR tem um interruptor próprio.
 
-## Requisitos
+## Instalação e atualização
 
-- Home Assistant **2026.10.0 ou posterior**, pois essa versão passou a oferecer respostas síncronas para `androidtv.adb_command`. Consulte a [implementação oficial nessa versão](https://github.com/home-assistant/core/blob/2026.10.0/homeassistant/components/androidtv/services.py).
-- Home Assistant 2026.10 com HACS instalado, ou Home Assistant 2026.11+ com o Marketplace integrado e acesso ao GitHub configurado.
-- TV TCL com Google TV/Android TV, acesso ADB autorizado e uma entidade `media_player` da integração oficial [Android Debug Bridge](https://www.home-assistant.io/integrations/androidtv/). Uma entidade do Google Cast não fornece o transporte necessário.
-- Firmware e assinatura do JAR compatíveis com o perfil de referência. O perfil documentado pela comunidade corresponde à família G08, Android 14. O JAR verificado em uma unidade V632 corresponde ao perfil. A integração confere o JAR, o dispositivo e a versão do Android em cada lote de leituras e antes de cada escrita.
+É preciso ter uma TV TCL com ADB autorizado, uma entidade `media_player` da integração Android Debug Bridge e Home Assistant **2026.10.0 ou posterior**. A [resposta síncrona de `androidtv.adb_command`](https://github.com/home-assistant/core/blob/2026.10.0/homeassistant/components/androidtv/services.py) permite verificar as leituras da TV. Uma entidade Google Cast não oferece esse recurso.
 
-## Instalação pelo HACS ou Marketplace
+Use o **repositório personalizado** `https://github.com/caduosmarini/tcl-picture-lab`. A instalação por URL independe da [inclusão no catálogo padrão](https://www.hacs.xyz/docs/publish/include/).
 
-O repositório personalizado está disponível no [GitHub](https://github.com/caduosmarini/tcl-picture-lab).
+- **HA 2026.11 ou posterior** — Em **Configurações > Marketplace**, conecte o GitHub se solicitado. Escolha **Adicionar por link**, cole a URL e instale TCL Picture Lab. Veja a [documentação do Marketplace](https://www.home-assistant.io/integrations/marketplace/).
+- **HA 2026.10 com HACS** — No menu de três pontos do HACS, abra **Repositórios personalizados**, cole a URL, selecione **Integração** e adicione o repositório. Abra TCL Picture Lab e escolha **Download**. Consulte o [guia do HACS](https://www.hacs.xyz/docs/faq/custom_repositories/).
 
-**Home Assistant 2026.10 com HACS**
+1. Reinicie o HA quando solicitado. Em **Configurações > Dispositivos e serviços > Adicionar integração**, procure TCL Picture Lab.
+2. Selecione a entidade ADB da TV. Com a tela ligada, aguarde o primeiro ciclo e confira **Diagnóstico**, **Entrada ativa** e as leituras de imagem.
+3. Nas opções, mantenha o mapa de entradas em `{}` para detecção automática. Se tiver um sensor confiável de formato de vídeo, selecione-o. Habilite **Permitir ajustes e atalhos** somente se quiser enviar comandos à TV.
 
-1. No HACS, abra o menu de três pontos e escolha **Repositórios personalizados** (Custom repositories).
-2. Informe `https://github.com/caduosmarini/tcl-picture-lab`, escolha a categoria **Integração** (Integration) e adicione o repositório.
-3. Abra **TCL Picture Lab**, escolha **Download** e reinicie o Home Assistant.
-4. Vá para **Configurações > Dispositivos e serviços > Adicionar integração**, procure TCL Picture Lab e selecione a entidade Android Debug Bridge da TV.
-5. Mantenha a opção de escrita desabilitada até confirmar firmware e leituras. Nas opções, deixe o mapa em `{}` para reconhecimento automático de HDMI e selecione um sensor de sinal validado se houver.
+Para atualizar, baixe a nova versão no mesmo gerenciador e reinicie o HA quando solicitado. Para remover, exclua primeiro a entrada da integração em **Dispositivos e serviços** e depois o download. Perfis salvos podem permanecer no armazenamento local do HA. Na instalação manual, copie `custom_components/tcl_picture_lab` para `custom_components` da configuração do HA e reinicie.
 
-**Home Assistant 2026.11 ou posterior**
+## O que está disponível
 
-1. Abra **Configurações > Marketplace** e conecte sua conta GitHub se solicitado.
-2. Selecione **Adicionar por link** (Add from link) e cole `https://github.com/caduosmarini/tcl-picture-lab`.
-3. Abra a integração, instale e siga as instruções de configuração exibidas. Reinicie, se solicitado. Se necessário, adicione TCL Picture Lab em Dispositivos e serviços e selecione a entidade ADB da TV.
-4. Mantenha a escrita desabilitada até validar as leituras.
+As entidades ficam agrupadas em um dispositivo TCL Picture Lab. A integração agenda leituras a cada 60 segundos. A disponibilidade depende da entrada, do firmware e dos dados que a TV confirma. Alguns ajustes abrem menus na tela e podem levar vários segundos. Aguarde o fim da operação antes de usar o controle remoto.
 
-Para atualizar, use o HACS ou Marketplace e reinicie o HA quando solicitado. Para remover, primeiro exclua a entrada TCL Picture Lab em Dispositivos e serviços, depois remova o download no HACS ou Marketplace e reinicie quando solicitado. Os perfis são armazenados no Home Assistant e podem permanecer em seu armazenamento local após a remoção. A instalação manual também é possível copiando `custom_components/tcl_picture_lab` para `custom_components` da configuração do HA e reiniciando.
+### Imagem
 
-A instalação por URL independe da inclusão no catálogo padrão do HACS. O Marketplace integrado desde 2026.11 usa o mesmo catálogo do HACS. A inclusão no catálogo tem processo próprio de revisão. Consulte o [Marketplace integrado](https://www.home-assistant.io/integrations/marketplace/) para detalhes. Consulte a [documentação de repositórios personalizados](https://www.hacs.xyz/docs/faq/custom_repositories/) e os [requisitos de inclusão no catálogo](https://www.hacs.xyz/docs/publish/include/).
-
-## O que foi implementado
-
-O componente cria entidades agrupadas em um dispositivo TCL Picture Lab. Com um perfil verificado e a TV acessível, agenda novas leituras em intervalos de 60 segundos. O componente consulta a identidade do firmware em um lote e só depois da validação envia o lote de leituras de imagem. Confere a entrada e o modo antes e depois das leituras. Cada escrita continua individual e exige confirmação por nova leitura.
-
-Em uma configuração autorizada para escrita, o componente mostra os controles indicados abaixo. As alterações persistem no modo de imagem e na entrada de vídeo atuais.
-
-| Ajuste | Leitura | Controle |
-|---|---|---|
-| Iluminação do painel (Brightness da interface TCL) | 0–100 | Slider 0–100 |
-| Contraste | 0–100 | Slider 0–100 |
-| Contraste dinâmico | Código efetivo | Desligado/Baixo/Alto |
-| Espaço de cor | Código efetivo | Automático/Nativo/Personalizado/3D LUT |
-| Nível de preto | 0–100 | Sensor |
-| Matiz | Valor bruto | Sensor |
-| Saturação | Valor bruto | Sensor |
-| Temperatura de cor | Código efetivo | Sensor |
-| Modo de imagem | Código efetivo | Sensor |
-| Filtro de luz azul | Código efetivo | Sensor |
-
-## Indicadores por fonte
-
-O dispositivo inclui seis sensores binários para automações, mesmo em modo de leitura. **HDMI 1 ativa** a **HDMI 4 ativa**, **TV ao vivo ativa** e **Aplicativos ativos** compartilham a leitura da fonte atual. Com entrada e modo identificados, apenas um fica ligado. Quando a fonte não pode ser confirmada, todos ficam indisponíveis. O indicador de aplicativos depende de um ID mapeado para `apps` e da identificação do aplicativo em primeiro plano.
-
-Os indicadores não trocam a entrada da TV. Eles mostram qual fonte está sendo usada e não informam se há um cabo conectado ou um equipamento ligado nas outras portas. Os ajustes de imagem continuam compartilhados e atuam na fonte atual. Para guardar valores diferentes por entrada, use os perfis descritos abaixo.
-
-## Repouso por inatividade
-
-Em **Configuração** no dispositivo TCL Picture Lab, o campo **Repouso por inatividade** usa segundos inteiros. Por exemplo, use `1800` para 30 minutos ou `3600` para uma hora. Anote o valor anterior se quiser restaurá-lo. É preciso habilitar a autorização de ajustes e manter a TV ligada. A integração nunca desperta a TV automaticamente.
-
-Esse tempo vale para o usuário ativo do Android, independentemente da entrada e do perfil de imagem. O componente altera somente `secure sleep_timeout`. Antes de aceitar o valor, compara o ajuste com a política efetiva do Android e confere o usuário. O mínimo respeita o tempo de descanso da tela e o limite inferior de 60 segundos. O máximo é de 12 horas, reduzido quando o Android impõe um limite menor por inatividade. Se a leitura for ambígua, estiver desativada ou ficar fora desses limites, apenas esse controle fica indisponível.
-
-O tempo é contado desde a última atividade. O descanso de tela, o temporizador regressivo da TCL e comandos HDMI-CEC podem afetar o que acontece na tela. Esse controle mantém os demais ajustes de energia intactos. Consulte as [opções de energia da TCL](https://support.tcl.com/tcl-google-tv-walkthrough-settings?kb_language=en_US) e o [gerenciamento de energia do Android 14](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android14-release/services/core/java/com/android/server/power/PowerManagerService.java).
-
-## Ajustes independentes por entrada, sinal e modo de imagem
-
-Cada perfil salvo tem uma chave composta por entrada (`HDMI1` a `HDMI4`, TV ou aplicativos), formato do sinal (`sdr`, `hdr10`, `hdr10plus`, `dolby_vision`, `hlg`), código do modo de imagem e, quando aplicável, pacote do aplicativo. Assim é possível cadastrar vários perfis com o mesmo nome para diferentes contextos da Apple TV, console, antena e aplicativos internos. O conteúdo de cada perfil é persistido pelo mecanismo `Store` do Home Assistant.
-
-Exemplo conceitual para a Apple TV, supondo que ela esteja na HDMI1. Os números são valores de exemplo, não calibração ou ajuste proposto para sua televisão.
-
-| Entrada | Sinal | Modo | Perfil | Brilho |
-|---|---|---:|---|---:|
-| HDMI1 | SDR | 0 | Cinema | 35 |
-| HDMI1 | Dolby Vision | 60 | Cinema | 80 |
-| HDMI1 | HDR10 | 60 | Cinema | 70 |
-| HDMI2 | SDR | 5 | Jogos | 65 |
-
-O componente disponibiliza sensores de entrada, formato, aplicativo e modo ativos, com diagnóstico do ID bruto. Os controles diretos atuam somente no contexto corrente. A seleção de perfis disponibiliza apenas os nomes do contexto completo identificado, e corresponde aos valores efetivamente lidos. Um perfil pode ser definido e removido do armazenamento mesmo com outra entrada ativa. Ele somente é enviado à TV quando a entrada, o sinal e o modo correspondem ao solicitado.
-
-O componente consulta `sys.tcl.inputid` e o modo de imagem atual. Com o mapa vazio (`{}`), procura o identificador completo do serviço de entrada TCL no registro `tv_input` do Android. Para portas físicas, exige a associação do hardware à porta HDMI. Para dispositivos CEC, também exige que os endereços lógico e físico da fonte ativa coincidam com o alias e com a porta registrada no serviço HDMI. Uma mudança durante a consulta invalida a leitura. Se faltar confirmação, a entrada fica desconhecida.
-
-Com o mapa vazio, o TCL Channel Plus é identificado como `tv` quando o serviço de entrada corresponde à única sessão de TV observada, a atividade de TV ao vivo está em primeiro plano e a entrada continua a mesma após a consulta.
-
-Para limitar o controle a entradas cadastradas ou identificar outras fontes, configure um mapa JSON com sufixos conferidos na sua TV, como `{"HDMI1":["HW15"],"HDMI3":["HW17","HDMI300004"]}`. Os IDs são ilustrativos. Um mapa preenchido tem precedência e desativa a detecção automática das demais entradas.
-
-Não foi encontrada referência auditada que informe o formato HDMI efetivamente ativo na V632. O componente aceita um sensor do próprio HA, selecionado nas opções, que reporte `SDR`, `HDR10`, `HDR10+`, `Dolby Vision` ou `HLG`. Esse sensor deve ser validado para a fonte de vídeo ativa e reportar com intervalo inferior a 120 segundos. Quando estiver ausente, desatualizado ou inválido, o formato é `unknown`. A capacidade HDR do painel, o ajuste HDR do menu e o sinal reproduzido são informações distintas. Uma lista de formatos suportados não fornece o formato ativo. O componente jamais converte `unknown` em SDR.
-
-Os sliders manuais podem ajustar a entrada já mapeada e o modo atual mesmo se o formato de vídeo estiver desconhecido. Já a captura, a seleção e a aplicação de perfis, bem como o ajuste por lux, exigem que o contexto inteiro esteja identificado. O controle do modo de imagem em si continua como sensor, pois as assinaturas de escrita publicadas para outros modelos não têm compatibilidade confirmada com o perfil auditado desta integração.
-
-Antes de cada escrita, o componente verifica novamente a assinatura do firmware, o modo de imagem e a entrada ativa. Depois da escrita, confirma a resposta e o contexto. Se a fonte ou o modo mudarem durante uma sequência, ela é interrompida e o diagnóstico indica os ajustes confirmados e eventuais resultados incertos. A interface Binder não oferece uma transação atômica de contexto e escrita; por isso não há garantia de impedir uma mudança física que ocorra exatamente durante um comando. O componente evita seguir com outros comandos ou efetuar rollback automático em outra entrada.
-
-## Ações do Home Assistant
-
-| Ação | Comportamento |
+| Ajuste | Com autorização de escrita |
 |---|---|
-| `tcl_picture_lab.save_preset` | Captura os controles disponíveis no contexto atual, com seleção opcional dos ajustes. |
-| `tcl_picture_lab.define_preset` | Define valores para um contexto explícito sem enviá-los à TV. |
-| `tcl_picture_lab.apply_preset` | Aplica o perfil de um contexto explícito quando ele estiver ativo. |
-| `tcl_picture_lab.remove_preset` | Remove do armazenamento um nome/contexto específico. |
-| `tcl_picture_lab.ambient_backlight` | Calcula o nível de iluminação a partir de um sensor de lux, usando uma curva ajustável e diferença mínima. |
+| Iluminação do painel | Controle de 0 a 100. Corresponde a *Brightness* no menu TCL. |
+| Contraste | Controle de 0 a 100. |
+| Contraste dinâmico | Desligado, baixo ou alto. |
+| Espaço de cor | Automático, nativo, personalizado ou 3D LUT. |
+| Filtro de luz azul | Interruptor experimental com releitura. Pode limitar os ajustes de temperatura de cor no menu. |
+| Modo de imagem | Seletor experimental para HDMI identificada, com opções da família do modo atual. |
+| Nível de preto, matiz, saturação e temperatura de cor | Somente leitura. |
 
-As ações ficam disponíveis no editor de automações e scripts mediante a instalação futura. A curva de lux requer um contexto explícito e pode ser configurada de maneira independente por sinal e modo, inclusive para SDR. Ela não altera a configuração nativa de brilho adaptativo da TCL, e não será acionada automaticamente até a criação de uma automação. Os valores padrão da curva são exemplos configuráveis.
+O seletor de modo abre o painel TCL e confere o texto, o foco e a janela antes de navegar. Cada seta pode aplicar um modo intermediário. O componente relê o código na TV após cada passo. Se a opção estiver oculta, a ordem for desconhecida ou o painel mudar, a operação é interrompida.
 
-## Limitações e capacidades previstas
+O nível de preto é um ajuste separado da iluminação do painel. Nitidez, gama, escurecimento local, mapeamento de tons HDR, interpolação de movimento e VRR continuam sem controle direto.
 
-| Capacidade | Estado nesta versão |
+### Fontes e HDMI-CEC
+
+- **Fonte ativa** — Seis sensores binários identificam HDMI 1 a 4, TV ao vivo e aplicativos. Com a fonte e o modo confirmados, somente um fica ligado. Se a identificação falhar, todos ficam indisponíveis.
+- **Estado de cada porta** — Sensores separados mostram o que o Android informa sobre cada HDMI. Uma conexão pode estar em espera ou com estado indeterminado.
+- **Entrada HDMI** — O seletor solicita a troca para uma porta reconhecida e confere a entrada resultante. Um mapa personalizado precisa incluir o identificador físico da porta para permitir a troca.
+- **Sincronização HDMI-CEC** — Com CEC habilitado, dois interruptores permitem ligar a TV quando um equipamento inicia a reprodução e colocar os equipamentos em espera junto com a TV. Há indicadores de disponibilidade, ativação, controle de volume, áudio do sistema e conexão ARC/eARC. Para ativar ou desativar o CEC geral, use o botão **Abrir ajustes HDMI-CEC** e conclua a operação na TV.
+
+### Áudio e atalhos
+
+O seletor **Saída de áudio** alterna entre **Alto-falantes da TV** e **ARC/eARC** pelos menus da TCL. O sensor **Saída de áudio ativa** verifica a rota de mídia do Android. Uma conexão eARC pode existir sem que o áudio esteja saindo por ela. Se o Android indicar Bluetooth, várias rotas ou uma saída desconhecida, o seletor fica indisponível.
+
+Durante a troca de saída ou de modo de imagem, o painel da TV aparece temporariamente. Deixe o controle remoto em repouso. O componente evita iniciar com um menu já em foco e tenta fechar apenas as janelas identificadas na operação, inclusive em caso de erro. Se a janela mudar ou o ADB cair, confira a tela. Os botões **Abrir** deixam o painel aberto para uso manual.
+
+**Abrir equalizador** e **Abrir outros ajustes de som** são atalhos experimentais. O ajuste das bandas é manual. Na unidade testada, a abertura do equalizador com ARC/eARC ativo não foi confirmada. O botão só fica disponível na saída interna, e o modo de som pode restringir o acesso. Os sensores de diagnóstico de EQ0 a EQ6, modo de som, balanço, modo noturno, Dolby Atmos e atraso da saída digital vêm desabilitados por padrão. Os números são códigos brutos do Android, sem conversão para dB, milissegundos ou perfis.
+
+Há botões para abrir os ajustes de imagem, som e legendas. **Solicitar modo somente áudio** envia um pedido ao serviço TCL quando ele está disponível. A aceitação do pedido não garante que a tela apagou ou que o áudio continuou. Confirme o efeito no aparelho.
+
+### Luz ambiente e repouso
+
+**Brilho automático por luz ambiente (SDR)** usa o sensor interno da TV e exige um sinal SDR confirmado. O interruptor começa desligado a cada recarga da integração. O componente espera duas leituras consistentes no mesmo contexto e só solicita uma mudança temporária se a diferença for de pelo menos cinco pontos de iluminação.
+
+**Estado do sensor de luz** informa `ok`, `stale`, `saturated` ou `unavailable`. Amostras com mais de cinco segundos, valores a partir de 255 e dados inválidos deixam a iluminância indisponível e bloqueiam o ajuste automático.
+
+**Repouso por inatividade**, em **Configuração**, usa segundos inteiros. Informe `1800` para 30 minutos. O ajuste vale para o usuário atual do Android e altera apenas `secure sleep_timeout`. O mínimo respeita o descanso de tela e o limite de 60 segundos. O máximo é de 12 horas ou o limite menor imposto pelo Android. A integração compara o tempo salvo com o efetivo e bloqueia o controle quando os valores divergem. O descanso de tela, o temporizador regressivo da TCL e o HDMI-CEC têm configurações próprias. Consulte as [opções de energia da TCL](https://support.tcl.com/tcl-google-tv-walkthrough-settings?kb_language=en_US) e o [gerenciamento de energia do Android 14](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android14-release/services/core/java/com/android/server/power/PowerManagerService.java).
+
+## Entradas, sinal e perfis
+
+Com o mapa `{}`, a integração consulta `sys.tcl.inputid` e confirma a porta com os registros de hardware ou com os endereços lógico e físico da fonte HDMI-CEC ativa. Reconhece o TCL Channel Plus como `tv` quando a sessão de entrada e a janela em primeiro plano coincidem.
+
+Um mapa preenchido substitui a detecção automática. Cadastre apenas sufixos confirmados na sua TV. Um exemplo ilustrativo é `{"HDMI1":["HW15"],"HDMI3":["HW17","HDMI300004"]}`. Para `apps`, a integração também precisa identificar o aplicativo em primeiro plano.
+
+O **sensor de formato de vídeo** deve reportar `SDR`, `HDR10`, `HDR10+`, `Dolby Vision` ou `HLG` para a fonte em uso, com atualizações a cada 120 segundos ou menos. Sem confirmação, o formato permanece `unknown`. O nome do modo de imagem e a capacidade HDR do painel são insuficientes para determinar o sinal ativo.
+
+Os controles manuais de imagem exigem entrada e modo confirmados. Os perfis e as curvas de luz exigem também o formato do sinal. Cada perfil salvo no HA tem uma chave composta por entrada, formato, modo e, quando aplicável, pacote do aplicativo. Assim, um perfil chamado **Cinema** pode ter valores diferentes em HDMI 1 e HDMI 2 ou em SDR e Dolby Vision. A aplicação preserva a fonte e o modo atuais.
+
+## Ações administrativas no Home Assistant
+
+| Ação | Uso |
 |---|---|
-| Controle absoluto de brilho e contraste, contraste dinâmico e espaço de cor | Implementado para o JAR auditado de referência. |
-| Modos e perfis separados por entrada e por SDR/HDR/Dolby Vision/HLG | Modelo, armazenamento, ações e proteção de contexto implementados; depende de identificação do sinal ativo. |
-| Nível de preto, saturação, matiz, temperatura de cor e filtro de luz azul | Leitura documentada; escrita depende de auditoria específica. |
-| Modo de imagem | Leitura documentada; escrita direta depende de mapeamento validado do firmware/modo. |
-| Nitidez, gamma, local dimming, HDR tone mapping, MEMC, VRR e outros ajustes avançados | Inventariados para investigação; nenhum setter aceito sem assinatura e protocolo confirmados. |
-| Brilho com sensor de luz ambiente | Ação implementada com curva e zona morta; requer sensor de lux e automação configurados pelo proprietário. |
-| Modo de áudio com painel desligado | Há um intent `com.tcl.settings.SHOW_WINDOW`, extra `Type=AudioOnly`, usado por um launcher de terceiros para outros modelos TCL. É candidato à validação da V632; não há confirmação do serviço e do estado do painel nessa TV. |
+| `tcl_picture_lab.save_preset` | Captura os ajustes disponíveis no contexto atual. |
+| `tcl_picture_lab.define_preset` | Salva valores para um contexto explícito sem enviá-los à TV. |
+| `tcl_picture_lab.apply_preset` | Aplica o perfil somente quando o contexto solicitado estiver ativo. |
+| `tcl_picture_lab.remove_preset` | Remove um perfil do armazenamento do HA. |
+| `tcl_picture_lab.temporary_backlight` | Recebe `device_id` e `level` inteiro de 0 a 100. Solicita aplicar a iluminação sem gravar o nível. A duração depende da TV. |
+| `tcl_picture_lab.ambient_backlight` | Usa um sensor de lux do HA, uma curva e um contexto explícito. Pode ser chamada por uma automação, independentemente do interruptor do sensor interno. |
 
-O componente não usa `applyType=1` para aplicar indiscriminadamente a todos os modos. A documentação demonstra que esse argumento se refere a modos de imagem, e não a todas as entradas HDMI. Os perfis mantêm os ajustes independentes.
+Os perfis podem incluir iluminação, contraste, contraste dinâmico e espaço de cor. A curva de luz do HA mantém a configuração nativa de brilho adaptativo da TCL intacta.
 
-O serviço privado da TCL usa números de transação que podem mudar entre versões. O perfil de referência corresponde ao JAR auditado pelo projeto JJGantt/google-tv, a um dispositivo G08 e Android 14. O SHA-256 documentado do JAR é `c14f5ea2d1374ab5a6abeae0c6bbfa15a6a0129a12aad7908332c62fc44a4600`. A verificação acontece antes das leituras Binder e de cada ajuste. Firmware desconhecido interrompe as operações Binder. O componente registra o diagnóstico e o SHA-256 mesmo quando o perfil não corresponde.
+## Diagnóstico e limitações
 
-A unidade V632 testada apresentou o mesmo hash, dispositivo e versão do Android do perfil de referência. Se a assinatura divergir, é necessário auditar as transações e os valores da versão correspondente antes de definir outro perfil.
+Consulte `adb_entity_id`, `adb_entity_state` e `confirmed_readings` no diagnóstico. O vínculo acompanha a identidade registrada da entidade ADB, inclusive após uma renomeação. Se a configuração ADB for substituída, refaça o vínculo.
 
-Uma escrita exige que a opção de ajustes esteja habilitada, que o perfil seja compatível e que o controle tenha uma leitura válida. O comando é verificado por nova leitura. Uma resposta divergente gera erro. Ajustes repetidos para o mesmo valor não geram uma nova escrita. O componente não reproduz teclas para navegar em menus.
+| Estado | O que conferir |
+|---|---|
+| `adb_entity_not_linked` ou `adb_state_missing` | Confira a entrada ADB original e se a entidade está habilitada e carregada. |
+| `adb_off` | O reprodutor indicou `off` e a TV não confirmou a tela ligada. Em HDMI, o ADB pode indicar `off` durante a reprodução. A integração consulta a energia sem despertar a TV e expõe `screen_confirmed_on`. |
+| `adb_unknown`, `adb_standby` ou `adb_unavailable` | Aguarde a recuperação da entidade. As consultas são retomadas por mudança de disponibilidade ou atualização periódica. |
+| `context_incomplete` | As dez leituras de imagem foram obtidas, mas falta uma parte do contexto. Confira a entrada e o formato ativo. |
+| `partial_readings` | Confira quais ajustes aparecem em `confirmed_readings` antes de automatizar. |
 
-## Diagnóstico de conexão ADB
+No atributo `extra_error`, `extra_read_failed` indica falha na leitura dos recursos adicionais. As leituras de imagem podem continuar disponíveis. Se aparecer `auto_light_stopped`, o componente interrompeu o brilho automático por falha na verificação ou no ajuste. Confira a fonte, o sinal, o brilho e o sensor antes de reativá-lo.
 
-O diagnóstico informa `adb_entity_id` (a entidade Android Debug Bridge resolvida no registro) e `adb_entity_state` (o estado observado no início da leitura). O vínculo é resolvido pela identidade estável registrada na configuração, inclusive após renomear a entidade. Substituir a entrada de configuração ADB requer novo vínculo, pois o componente não assume que a nova entrada aponta para a mesma TV.
+O perfil de referência exige G08, Android 14 e o SHA-256 `c14f5ea2d1374ab5a6abeae0c6bbfa15a6a0129a12aad7908332c62fc44a4600` do JAR do serviço de imagem. A integração verifica a assinatura antes das operações Binder. Se o firmware mudar, os códigos de transação precisam ser auditados novamente. Os ajustes de imagem atuam no modo atual. O componente evita aplicar indiscriminadamente a todos os modos.
 
-- `adb_entity_not_linked`: a configuração original não resolve uma entidade ADB habilitada e correspondente.
-- `adb_state_missing`: a entidade registrada ainda não tem estado no Home Assistant.
-- `adb_off` indica que o reprodutor reportou `off` e a TV não confirmou uma tela ativa e estável. O Android pode reportar o reprodutor desligado durante a exibição de HDMI. Nesse caso, o Picture Lab verifica a energia e a tela por ADB, sem enviar comandos de ativação. O atributo `screen_confirmed_on` mostra o resultado dessa verificação, ou fica vazio se ela não foi necessária.
-- `adb_unknown`, `adb_standby` e `adb_unavailable` suspendem as consultas. A integração acompanha mudanças de disponibilidade e mantém a atualização periódica. Oscilações entre reprodução e `off` durante uma leitura não enfileiram outra leitura completa.
-- `context_incomplete` indica que todas as leituras foram realizadas e que algum dado do contexto ainda está ausente. Se a entrada e o modo estiverem confirmados, os controles manuais autorizados ficam disponíveis. Os perfis e a curva de luz exigem também o sinal ativo e, para aplicativos, o pacote em primeiro plano.
+A conferência do contexto e a escrita são operações separadas. Uma troca de fonte exatamente durante o comando pode ocorrer depois da última conferência. Se uma sequência parar, verifique a TV. Alterações já aplicadas podem permanecer, pois uma reversão automática poderia atingir outra entrada.
 
-Antes de cada ajuste, o componente exige confirmação de tela ligada, confere novamente a entrada e o sinal e valida o vínculo ADB. Consulte a [documentação da integração Android Debug Bridge](https://www.home-assistant.io/integrations/androidtv/#custom-state-detection) para detalhes sobre a detecção do estado de reprodução.
+### O que foi testado
 
-## Testes offline
+Em uma TCL G08 com Android 14 e firmware V632, foram confirmadas as dez leituras de imagem, uma alteração reversível de iluminação do painel e a configuração do repouso pelo HA. Nos testes por ADB, o código alternou entre ARC/eARC e os alto-falantes internos e entre HDMI 2 e HDMI 3, com retorno aos estados iniciais. Também foi verificado o fechamento do painel de áudio. A sequência **Dolby Visão IQ (51) → Filme brilhante (46) → Filme escuro (47)** e a restauração do modo 51 foram verificadas manualmente por ADB. Essas observações se limitam à unidade testada. O sensor de luz apresentou saturação, o que impediu validar o ajuste automático. Os demais comandos permanecem experimentais.
 
-No Windows, usando Python já disponível, executar dentro desta pasta:
+A suíte local simula respostas da TV e do HA. Na raiz do projeto, execute com Python disponível no computador.
 
 ```powershell
 python -B -m unittest discover -s tests -v
 ```
 
-A suíte cobre o pacote para HACS, o vínculo ADB após renomeações, a recuperação da tela ativa em HDMI, a rejeição de fontes ambíguas, a validação do firmware e das respostas Binder, a troca de contexto durante ajustes e a persistência de perfis.
-
-Os testes automatizados usam respostas simuladas de ADB e do Home Assistant. A validação em equipamento físico é descrita a seguir.
-
-## Validação em uma TV física
-
-1. Obter o modelo comercial, a versão Android e confirmar a TV selecionada na rede. Habilitar e autorizar a depuração somente com a aprovação do usuário.
-2. Usar a integração oficial Android Debug Bridge e obter a resposta de `sha256sum /system_ext/framework/com.tcl.tv.display.jar`, além das propriedades de identificação com `getprop`.
-3. Comparar o SHA e a plataforma. Se o perfil não corresponder, investigar a documentação ou auditar especificamente a interface do firmware dessa TV, sem executar setters desconhecidos.
-4. Instalar conforme as instruções acima e manter a opção de ajustes desabilitada.
-5. Com a Apple TV em uso, registrar o ID bruto e conferir a porta HDMI real. Fazer o mesmo para as demais fontes de interesse. Confirmar leituras exibidas com os valores do menu da TV em SDR, HDR10 e Dolby Vision, conforme suportado pelo equipamento. Investigar um indicador do sinal ativo com coleta de diagnóstico autorizada, antes de habilitar perfis automáticos.
-6. Mediante autorização para ajustes, habilitar a opção, testar uma alteração pequena de brilho, conferir o painel e restaurar o valor original. Repetir para contraste, contraste dinâmico e espaço de cor. Confirmar que outra entrada e outro modo conservam seus valores; repetir após standby e mudança de fonte.
-7. Auditar os comandos dos demais ajustes de imagem para a versão V632. Para Audio Only, verificar primeiro a presença do serviço de configuração; testar somente com confirmação visual do painel e manutenção do áudio. A disponibilidade depende do modelo e firmware.
-
-## Relatos de problemas
-
-Ao abrir um issue, informe a versão do Home Assistant, da integração, o modelo comercial e a versão de firmware da TV, o erro observado e os passos para reproduzi-lo. Remova endereços de rede, IDs de entidades privados, tokens, chaves ADB, números de série e outros dados pessoais dos logs e capturas.
+Ao validar outra TV, confirme as leituras antes de autorizar comandos. Teste uma mudança pequena por vez e restaure o valor inicial na mesma entrada e no mesmo modo. Para relatar problemas, informe modelo, versões, diagnóstico e passos para reproduzir. Remova endereços de rede, identificadores privados, tokens, chaves ADB e números de série.
 
 ## Fontes técnicas
 

@@ -1,7 +1,9 @@
-"""Expose the confirmed active input per source, without any extra ADB calls."""
+"""Expose the active input and HDMI links from the coordinator snapshot."""
 
 from homeassistant.components.binary_sensor import BinarySensorEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+from .extra_entities import binary_sensors
 
 
 SOURCE_NAMES = {
@@ -15,9 +17,10 @@ SOURCE_NAMES = {
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    async_add_entities(
-        ActiveSource(entry.runtime_data, entry.entry_id, source) for source in SOURCE_NAMES
-    )
+    coordinator = entry.runtime_data
+    entities = [ActiveSource(coordinator, entry.entry_id, source) for source in SOURCE_NAMES]
+    entities.extend(binary_sensors(coordinator, entry.entry_id))
+    async_add_entities(entities)
 
 
 class ActiveSource(CoordinatorEntity, BinarySensorEntity):

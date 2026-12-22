@@ -3,8 +3,8 @@
     "step": {
       "user": {
         "title": "TCL Picture Lab",
-        "description": "Selecione uma entidade existente da integração Android Debug Bridge. O componente verifica a assinatura do firmware e disponibiliza controles somente para um perfil auditado.",
-        "data": {"adb_entity": "Entidade Android Debug Bridge", "enable_writes": "Autorizar ajustes de imagem e repouso no firmware verificado"}
+        "description": "Selecione um reprodutor de mídia da integração Android Debug Bridge. Comece em modo de leitura e confira os valores. A autorização inclui ajustes experimentais e navegação pelos menus da TV.",
+        "data": {"adb_entity": "Entidade Android Debug Bridge", "enable_writes": "Permitir ajustes e atalhos de imagem, som, entradas, HDMI-CEC e energia"}
       }
     },
     "error": {"invalid_adb_entity": "Selecione uma entidade media_player da integração Android Debug Bridge."},
@@ -14,8 +14,8 @@
     "step": {
       "init": {
         "title": "Entradas, sinal e permissão de ajustes",
-        "description": "Use {} para detectar HDMI pelos registros da TV ou informe um mapa JSON de IDs confirmados. Um mapa preenchido limita o controle às entradas cadastradas. O sensor de sinal é opcional e deve informar o formato ativo (SDR, HDR10, HDR10+, Dolby Vision ou HLG), não os formatos suportados.",
-        "data": {"enable_writes": "Autorizar ajustes de imagem e repouso no firmware verificado", "input_map": "Mapa de entradas confirmado (JSON)", "signal_sensor": "Sensor validado do formato de vídeo ativo"}
+        "description": "Use {} para detectar HDMI e TCL Channel Plus automaticamente ou informe um mapa JSON de IDs confirmados. O sensor opcional deve informar o formato de vídeo ativo. Alguns controles navegam pelos menus da TV. O brilho automático em SDR tem um interruptor próprio.",
+        "data": {"enable_writes": "Permitir ajustes e atalhos de imagem, som, entradas, HDMI-CEC e energia", "input_map": "Mapa de entradas confirmado (JSON)", "signal_sensor": "Sensor validado do formato de vídeo ativo"}
       }
     },
     "error": {"invalid_input_map": "Mapa inválido. Cada entrada precisa de uma lista de IDs distintos e confirmados."}

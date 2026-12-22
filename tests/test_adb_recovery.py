@@ -12,9 +12,10 @@ from custom_components.tcl_picture_lab.const import (
     CONF_ADB_UNIQUE_ID,
     CONF_ENABLE_WRITES,
 )
+from custom_components.tcl_picture_lab.features import EXTRA_COMMAND
 from custom_components.tcl_picture_lab.protocol import SETTINGS
 from custom_components.tcl_picture_lab.source_probe import HDMI_COMMAND, INPUT_PROPERTY, POWER_COMMAND
-from test_coordinator import CoordinatorStub, HAError, StoreStub
+from test_coordinator import EXTRA_OUTPUT, CoordinatorStub, HAError, StoreStub
 from test_protocol import FakeShell
 
 
@@ -49,7 +50,7 @@ class CoordinatorEntityStub:
 class ADBRecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.tv = FakeShell()
-        self.responses = {POWER_COMMAND: SCREEN_OFF, HDMI_COMMAND: "HW15\nHW15"}
+        self.responses = {POWER_COMMAND: SCREEN_OFF, HDMI_COMMAND: "HW15\nHW15", EXTRA_COMMAND: EXTRA_OUTPUT}
         self.current = "media_player.renamed_tv"
         self.entry = SimpleNamespace(
             entry_id="picture_lab",
@@ -87,8 +88,12 @@ class ADBRecoveryTests(unittest.IsolatedAsyncioTestCase):
                 DataUpdateCoordinator=ImmediateCoordinator, CoordinatorEntity=CoordinatorEntityStub,
             ),
             "homeassistant.exceptions": SimpleNamespace(HomeAssistantError=HAError),
-            "homeassistant.components.sensor": SimpleNamespace(SensorEntity=object),
-            "homeassistant.const": SimpleNamespace(EntityCategory=SimpleNamespace(DIAGNOSTIC="diagnostic")),
+            "homeassistant.components.sensor": SimpleNamespace(
+                SensorEntity=object,
+                SensorStateClass=SimpleNamespace(MEASUREMENT="measurement"),
+                SensorDeviceClass=SimpleNamespace(ILLUMINANCE="illuminance"),
+            ),
+            "homeassistant.const": SimpleNamespace(LIGHT_LUX="lx", EntityCategory=SimpleNamespace(DIAGNOSTIC="diagnostic")),
         }
         self.enterContext(patch.dict(sys.modules, modules))
         self.call = AsyncMock(side_effect=self.adb_service)
@@ -117,6 +122,10 @@ class ADBRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.status = next(sensor for sensor in sensors if isinstance(sensor, PictureStatus))
         self.source = next(sensor for sensor in sensors if isinstance(sensor, ContextSensor) and sensor.key == "source")
         self.readings = {sensor.key: sensor for sensor in sensors if isinstance(sensor, PictureSensor)}
+        self.extras = {
+            sensor.key: sensor for sensor in sensors
+            if getattr(sensor, "key", None) in ("audio_route", "hdmi1", "lux", "sound_mode")
+        }
 
     async def adb_service(self, domain, service, data, *, target, blocking, return_response):
         command = data["command"]
@@ -132,6 +141,9 @@ class ADBRecoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(call.kwargs["target"], {"entity_id": self.current})
             self.assertTrue(call.kwargs["blocking"] and call.kwargs["return_response"])
             command = data["command"]
+            if command == EXTRA_COMMAND:
+                self.assertNotRegex(command, r"\b(input (tap|keyevent)|am start|put|delete|service call)\b")
+                continue
             if command in (POWER_COMMAND, HDMI_COMMAND, INPUT_PROPERTY):
                 continue
             for part in command.split("; "):
@@ -196,6 +208,34 @@ class ADBRecoveryTests(unittest.IsolatedAsyncioTestCase):
         await self.change_state("playing")
         self.assertTrue(self.readings["backlight"].available)
 
+    async def test_read_only_extras_share_one_call_and_recover_after_empty_adb_response(self):
+        self.responses[POWER_COMMAND] = SCREEN_ON
+        await self.change_state("playing")
+        coordinator = self.entry.runtime_data
+        commands = [call.args[2]["command"] for call in self.call.await_args_list]
+        self.assertEqual(commands.count(EXTRA_COMMAND), 1)
+        self.assertFalse(coordinator.extra_available("audio_route"))
+        self.assertFalse(coordinator.auto_light)
+        expected = {"hdmi1": "Conectada", "audio_route": "Alto-falantes da TV", "lux": 120.5, "sound_mode": 5}
+        self.assertEqual({key: sensor.native_value for key, sensor in self.extras.items()}, expected)
+        self.assertTrue(all(sensor.available for sensor in self.extras.values()))
+        self.assertEqual(self.status.extra_state_attributes["light_status"], "ok")
+
+        self.responses[EXTRA_COMMAND] = ""
+        await coordinator.async_request_refresh()
+        self.assertTrue(self.status.extra_state_attributes["extra_error"])
+        self.assertFalse(any(sensor.available for sensor in self.extras.values()))
+        self.assertTrue(self.readings["backlight"].available)
+        self.assertCountEqual(self.status.extra_state_attributes["confirmed_readings"], SETTINGS)
+
+        self.responses[EXTRA_COMMAND] = EXTRA_OUTPUT
+        await coordinator.async_request_refresh()
+        self.assertFalse(self.status.extra_state_attributes["extra_error"])
+        self.assertTrue(all(sensor.available for sensor in self.extras.values()))
+        self.responses[POWER_COMMAND] = SCREEN_OFF
+        await self.change_state("off")
+        self.assertFalse(any(sensor.available for sensor in self.extras.values()))
+
     async def test_off_player_on_awake_hdmi_tv_recovers_on_periodic_refresh(self):
         raw = "com.tcl.tvinput/.TvPassThroughService/HDMI300004"
         self.responses[POWER_COMMAND] = SCREEN_ON
@@ -236,3 +276,5 @@ class ADBRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(attributes["confirmed_readings"], [])
         self.assertFalse(self.readings["backlight"].available)
         self.assertFalse(any(cmd.startswith("service call") for cmd in self.tv.commands))
+        self.assertNotIn(EXTRA_COMMAND, [call.args[2]["command"] for call in self.call.await_args_list])
+        self.assertFalse(any(sensor.available for sensor in self.extras.values()))

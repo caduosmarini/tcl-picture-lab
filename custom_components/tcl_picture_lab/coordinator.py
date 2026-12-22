@@ -9,8 +9,11 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
+from . import audio, hdmi, picture_extras, shortcuts
+from .ambient import AmbientBacklight
 from .const import DOMAIN
 from .context import ContextError, Preset, PresetController
+from .features import EXTRA_COMMAND, parse_extras
 from .preset_store import PresetCollection
 from .protocol import DisplayError
 from .sleep_timer import TimerError, read_timer, set_timer
@@ -18,6 +21,12 @@ from .source_probe import PictureObservation
 from .transport import TransportError
 
 LOGGER = logging.getLogger(__name__)
+_MENUS = {
+    "sound_menu", "picture_menu", "cec_menu", "caption_menu", "audio_only",
+    "equalizer_menu", "advanced_sound_menu",
+}
+_CEC = {"wake_on_play", "standby_on_sleep"}
+_EXTRA_ERRORS = (DisplayError, TransportError, ContextError, ValueError)
 
 
 class PictureCoordinator(DataUpdateCoordinator):
@@ -34,6 +43,8 @@ class PictureCoordinator(DataUpdateCoordinator):
         self.store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.presets")
         self.presets = PresetCollection()
         self.last_preset_result = None
+        self.auto_light = False
+        self.ambient = AmbientBacklight()
 
     async def async_load_presets(self):
         data = await self.store.async_load()
@@ -103,6 +114,19 @@ class PictureCoordinator(DataUpdateCoordinator):
         result["status"] = f"adb_{state.state}"
         return False
 
+    async def _confirm_awake(self):
+        """An HDMI session can change to 'off' inside the operation lock."""
+        awake = await self.probe.screen_on()
+        if not self.data or self.data["adb_entity_id"] != self.resolve_entity_id():
+            return False
+        state = self.adb_state
+        if state is None or not (self.state_is_active(state) or state.state == "off"):
+            return False
+        if state.state == "off" or not awake:
+            self.data = {**self.data, "adb_entity_state": state.state, "screen_confirmed_on": awake}
+            self.async_update_listeners()
+        return awake
+
     async def _read_all(self):
         entity_id = self.resolve_entity_id()
         state = self.hass.states.get(entity_id) if entity_id else None
@@ -111,6 +135,7 @@ class PictureCoordinator(DataUpdateCoordinator):
             "adb_entity_id": entity_id, "adb_entity_state": state.state if state else None,
             "screen_confirmed_on": None,
             "sleep_timer": None,
+            "extras": {}, "extra_error": None,
         }
         if entity_id is None:
             result["status"] = "adb_entity_not_linked"
@@ -135,6 +160,12 @@ class PictureCoordinator(DataUpdateCoordinator):
                 except (TimerError, TransportError):
                     # An unsupported Android power policy does not invalidate picture data.
                     pass
+            extras = {}
+            if "picture_mode" in values:
+                try:
+                    extras = parse_extras(await self.controller.shell(EXTRA_COMMAND), self.probe.input_map)
+                except (TransportError, ValueError):
+                    result["extra_error"] = "extra_read_failed"
             current = self.hass.states.get(entity_id)
             if self.resolve_entity_id() != entity_id or not current:
                 raise ContextError("O vínculo ADB mudou durante a leitura.")
@@ -143,6 +174,7 @@ class PictureCoordinator(DataUpdateCoordinator):
             result["observation"] = PictureObservation(source_after, values.get("picture_mode"))
             result["values"] = values
             result["sleep_timer"] = timer
+            result["extras"] = extras
         except (DisplayError, TransportError, ContextError) as error:
             result["status"] = str(error)
             return result
@@ -154,7 +186,108 @@ class PictureCoordinator(DataUpdateCoordinator):
 
     async def _async_update_data(self):
         async with self.operation_lock:
-            return await self._read_all()
+            snapshot = await self._read_all()
+            expected = snapshot["observation"]
+            current = snapshot["values"].get("backlight")
+            level = self.ambient.target(
+                expected.video_context if expected and expected.current_identified else None,
+                snapshot["extras"], current, enabled=self.auto_light and self.writes_enabled,
+            )
+            if level is not None:
+                try:
+                    if (snapshot["adb_entity_id"] != self.resolve_entity_id()
+                            or not await self.probe.screen_on()
+                            or await self.controller.read("backlight") != current):
+                        raise ContextError("O brilho ou o contexto mudou.")
+                    snapshot["values"]["backlight"] = await picture_extras.set_temporary_backlight(
+                        self.controller.shell, self.probe, expected, level
+                    )
+                except _EXTRA_ERRORS:
+                    self.auto_light = False
+                    snapshot = await self._read_all()
+                    snapshot["extra_error"] = "auto_light_stopped"
+            return snapshot
+
+    def extra_available(self, key):
+        """Gate controls on verified readings for this specific ADB binding."""
+        if key == "auto_light" and self.auto_light:
+            return True  # Disarming is local and must work even after a disconnect.
+        if not (self.writes_enabled and self.adb_active and self.data
+                and self.data["adb_entity_id"] == self.resolve_entity_id()
+                and self.data["fingerprint"] == self.controller.profile.jar_sha256
+                and self.observation and "picture_mode" in self.data["values"]):
+            return False
+        extras = self.data["extras"]
+        values = self.data["values"]
+        if key == "audio_route":
+            return extras.get(key) in (audio.TV, audio.ARC)
+        if key == "hdmi":
+            return bool(extras.get("selectable_ports"))
+        if key in _CEC:
+            return extras.get("cec_enabled") is True and type(extras.get(key)) is bool
+        if key == "equalizer_menu":
+            return extras.get("audio_route") == audio.TV
+        if key in _MENUS:
+            return True
+        if not self.observation.current_identified:
+            return False
+        if key == "picture_mode":
+            return (self.observation.input.source in ("HDMI1", "HDMI2", "HDMI3", "HDMI4")
+                    and bool(picture_extras.mode_options(values["picture_mode"])))
+        if key == "blue_light":
+            return values.get("blue_light_filter") in (0, 1)
+        if key == "auto_light":
+            return ("backlight" in values and extras.get("light_status") == "ok"
+                    and self.observation.video_context.known and self.observation.input.signal == "sdr")
+        return key == "temporary_backlight" and "backlight" in values
+
+    async def async_run_extra(self, key, value=None):
+        """Serialize TV commands with polling, direct settings and presets."""
+        async with self.operation_lock:
+            if key == "auto_light" and value is False:
+                self.auto_light = False
+                self.ambient.reset()
+                self.async_update_listeners()
+                return
+            if not self.writes_enabled or not self.extra_available(key):
+                raise HomeAssistantError("Recurso indisponível para o estado atual da TV.")
+            shell = self.controller.shell
+            expected = self.observation
+            try:
+                await self.controller.verify_firmware()
+                if not await self._confirm_awake() or not self.extra_available(key):
+                    raise ContextError("Tela desligada ou vínculo ADB alterado.")
+                if key == "auto_light":
+                    if value is not True or await self._observe() != expected:
+                        raise ContextError("O contexto do brilho automático mudou.")
+                    self.ambient.reset()
+                    self.auto_light = True
+                    self.async_update_listeners()
+                    return
+                if key == "audio_route":
+                    await audio.select_output(shell, value)
+                elif key == "hdmi":
+                    await hdmi.select_hdmi(shell, self.probe, value)
+                elif key in _CEC:
+                    await hdmi.set_cec(shell, key, value)
+                elif key == "picture_mode":
+                    await picture_extras.set_mode(shell, self.probe, expected, value)
+                elif key == "blue_light":
+                    await picture_extras.set_filter(shell, self.probe, expected, value)
+                elif key == "temporary_backlight":
+                    await picture_extras.set_temporary_backlight(shell, self.probe, expected, value)
+                elif key == "equalizer_menu":
+                    await audio.open_equalizer(shell)
+                elif key == "advanced_sound_menu":
+                    await audio.open_advanced_sound(shell)
+                else:
+                    await shortcuts.open_menu(shell, key)
+            except _EXTRA_ERRORS as error:
+                raise HomeAssistantError(str(error)) from error
+            finally:
+                if key not in _MENUS and key != "auto_light":
+                    self.ambient.reset()
+                    self.async_set_updated_data(await self._read_all())
 
     async def async_set_sleep_timeout(self, seconds):
         """Set the active Android user's idle timeout independently of video presets."""
@@ -165,7 +298,7 @@ class PictureCoordinator(DataUpdateCoordinator):
             try:
                 expected.validate(seconds)
                 await self.controller.verify_firmware()
-                if not await self.probe.screen_on() or not self.sleep_available:
+                if not await self._confirm_awake() or not self.sleep_available:
                     raise TimerError("Tela desligada ou vínculo ADB alterado.")
                 updated = await set_timer(self.controller.shell, expected, seconds)
             except (DisplayError, TimerError, TransportError) as error:

@@ -1,4 +1,4 @@
-"""Explicit, context-scoped preset and ambient-light actions for Home Assistant."""
+"""Administrative actions for picture presets and panel lighting."""
 
 import voluptuous as vol
 
@@ -41,6 +41,13 @@ def _context(data):
         raise HomeAssistantError(str(error)) from error
 
 
+def _temporary_level(value):
+    # Python treats bool as a subclass of int. Never map a toggle to level 0 or 1.
+    if type(value) is not int or not 0 <= value <= 100:
+        raise vol.Invalid("Informe um nível de iluminação inteiro entre 0 e 100.")
+    return value
+
+
 def register_services(hass):
     async def save(call):
         coordinator = _coordinator(hass, call.data["device_id"])
@@ -58,6 +65,10 @@ def register_services(hass):
     async def apply(call):
         coordinator = _coordinator(hass, call.data["device_id"])
         await coordinator.async_apply_preset(call.data["name"], _context(call.data))
+
+    async def temporary_backlight(call):
+        coordinator = _coordinator(hass, call.data["device_id"])
+        await coordinator.async_run_extra("temporary_backlight", call.data["level"])
 
     async def ambient(call):
         coordinator = _coordinator(hass, call.data["device_id"])
@@ -86,6 +97,9 @@ def register_services(hass):
         vol.Optional("color_space"): vol.All(int, vol.Range(min=0, max=3)),
     }))
     async_register_admin_service(hass, DOMAIN, "apply_preset", apply, vol.Schema({DEVICE: cv.string, NAME: cv.string, **CONTEXT}))
+    async_register_admin_service(hass, DOMAIN, "temporary_backlight", temporary_backlight, vol.Schema({
+        DEVICE: cv.string, vol.Required("level"): _temporary_level,
+    }))
     async_register_admin_service(hass, DOMAIN, "ambient_backlight", ambient, vol.Schema({
         DEVICE: cv.string, **CONTEXT,
         vol.Required("lux_sensor"): cv.entity_id,
