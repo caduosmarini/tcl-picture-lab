@@ -1,6 +1,6 @@
 """Home Assistant integration for an audited TCL picture-service profile."""
 
-PLATFORMS = ["number", "select", "sensor"]
+PLATFORMS = ["binary_sensor", "number", "select", "sensor"]
 
 
 async def async_setup_entry(hass, entry):
@@ -11,7 +11,7 @@ async def async_setup_entry(hass, entry):
     from .const import CONF_ADB_ENTRY_ID, CONF_ADB_UNIQUE_ID, CONF_ENABLE_WRITES, CONF_INPUT_MAP, CONF_SIGNAL_SENSOR
     from .coordinator import PictureCoordinator
     from .protocol import PictureController, REFERENCE_PROFILE
-    from .transport import HomeAssistantADB
+    from .transport import HomeAssistantADB, TransportError
     from .source_probe import SourceProbe, parse_input_map
 
     registry = er.async_get(hass)
@@ -51,21 +51,51 @@ async def async_setup_entry(hass, entry):
     )
     entry.runtime_data = coordinator
     await coordinator.async_load_presets()
+    initial_state = coordinator.adb_state
     await coordinator.async_config_entry_first_refresh()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     watched_entity_id = None
     unsubscribe_state = None
 
-    async def adb_state_changed(event):
-        old_state = event.data["old_state"]
-        new_state = event.data["new_state"]
-        # ADB responses also update HA attributes. Only availability transitions
-        # should trigger an additional read, never each command response.
+    async def panel_still_on(snapshot):
+        async with coordinator.operation_lock:
+            try:
+                if not await coordinator.probe.screen_on():
+                    return False
+            except TransportError:
+                return False
+            if resolve_entity_id() != snapshot["adb_entity_id"]:
+                return False
+            if not snapshot["screen_confirmed_on"]:
+                # Preserve the next scheduled poll. Only power was checked here.
+                coordinator.data = {**snapshot, "screen_confirmed_on": True}
+                coordinator.async_update_listeners()
+            return True
+
+    async def refresh_for_state_change(old_state, new_state):
         old_value = old_state.state if old_state else None
         new_value = new_state.state if new_state else None
-        if old_value != new_value and not (coordinator.state_is_active(old_state) and coordinator.state_is_active(new_state)):
-            await coordinator.async_request_refresh()
+        old_active = coordinator.state_is_active(old_state)
+        new_active = coordinator.state_is_active(new_state)
+        if old_value == new_value or (old_active and new_active):
+            return
+
+        # Android TV's media session can oscillate during a single HDMI read.
+        # The operation already checks power before publishing its snapshot.
+        if (old_active and new_value == "off") or (old_value == "off" and new_active):
+            if coordinator.operation_lock.locked():
+                return
+            snapshot = coordinator.data
+            if snapshot["values"] and snapshot["adb_entity_id"] == watched_entity_id:
+                if new_active and snapshot["screen_confirmed_on"]:
+                    return
+                if new_value == "off" and await panel_still_on(snapshot):
+                    return
+        await coordinator.async_request_refresh()
+
+    async def adb_state_changed(event):
+        await refresh_for_state_change(event.data["old_state"], event.data["new_state"])
 
     def bind_state_listener():
         nonlocal watched_entity_id, unsubscribe_state
@@ -92,10 +122,10 @@ async def async_setup_entry(hass, entry):
 
     # The entity may have changed while the initial refresh/platforms were loading.
     current_state = hass.states.get(watched_entity_id) if watched_entity_id else None
-    if (watched_entity_id, current_state.state if current_state else None) != (
-        coordinator.data["adb_entity_id"], coordinator.data["adb_entity_state"]
-    ):
+    if watched_entity_id != coordinator.data["adb_entity_id"]:
         await coordinator.async_request_refresh()
+    else:
+        await refresh_for_state_change(initial_state, current_state)
     return True
 
 

@@ -13,6 +13,7 @@ from .const import DOMAIN
 from .context import ContextError, Preset, PresetController
 from .preset_store import PresetCollection
 from .protocol import DisplayError
+from .sleep_timer import TimerError, read_timer, set_timer
 from .source_probe import PictureObservation
 from .transport import TransportError
 
@@ -71,6 +72,13 @@ class PictureCoordinator(DataUpdateCoordinator):
         )
 
     @property
+    def sleep_available(self):
+        return bool(
+            self.writes_enabled and self.adb_active and self.data
+            and self.data["sleep_timer"] and self.data["adb_entity_id"] == self.resolve_entity_id()
+        )
+
+    @property
     def preset_names(self):
         observation = self.observation
         if observation is None or not observation.video_context.known:
@@ -102,6 +110,7 @@ class PictureCoordinator(DataUpdateCoordinator):
             "status": "adb_unavailable", "values": {}, "fingerprint": None, "observation": None,
             "adb_entity_id": entity_id, "adb_entity_state": state.state if state else None,
             "screen_confirmed_on": None,
+            "sleep_timer": None,
         }
         if entity_id is None:
             result["status"] = "adb_entity_not_linked"
@@ -119,6 +128,13 @@ class PictureCoordinator(DataUpdateCoordinator):
             source_after = await self.probe.observe_source()
             if source_before != source_after:
                 raise ContextError("A entrada ou o sinal mudou durante a leitura dos ajustes.")
+            timer = None
+            if self.writes_enabled and "picture_mode" in values:
+                try:
+                    timer = await read_timer(self.controller.shell)
+                except (TimerError, TransportError):
+                    # An unsupported Android power policy does not invalidate picture data.
+                    pass
             current = self.hass.states.get(entity_id)
             if self.resolve_entity_id() != entity_id or not current:
                 raise ContextError("O vínculo ADB mudou durante a leitura.")
@@ -126,6 +142,7 @@ class PictureCoordinator(DataUpdateCoordinator):
                 return result
             result["observation"] = PictureObservation(source_after, values.get("picture_mode"))
             result["values"] = values
+            result["sleep_timer"] = timer
         except (DisplayError, TransportError, ContextError) as error:
             result["status"] = str(error)
             return result
@@ -138,6 +155,25 @@ class PictureCoordinator(DataUpdateCoordinator):
     async def _async_update_data(self):
         async with self.operation_lock:
             return await self._read_all()
+
+    async def async_set_sleep_timeout(self, seconds):
+        """Set the active Android user's idle timeout independently of video presets."""
+        async with self.operation_lock:
+            if not self.sleep_available:
+                raise HomeAssistantError("Tempo de repouso indisponível.")
+            expected = self.data["sleep_timer"]
+            try:
+                expected.validate(seconds)
+                await self.controller.verify_firmware()
+                if not await self.probe.screen_on() or not self.sleep_available:
+                    raise TimerError("Tela desligada ou vínculo ADB alterado.")
+                updated = await set_timer(self.controller.shell, expected, seconds)
+            except (DisplayError, TimerError, TransportError) as error:
+                self.data = {**self.data, "sleep_timer": None}
+                self.async_update_listeners()
+                raise HomeAssistantError(str(error)) from error
+            self.data = {**self.data, "sleep_timer": updated}
+            self.async_update_listeners()
 
     async def _guarded_write(self, expected, setting, value):
         if not self.writes_enabled or not expected.current_identified:

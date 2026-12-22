@@ -3,21 +3,21 @@
     "step": {
       "user": {
         "title": "TCL Picture Lab",
-        "description": "Selecione uma entidade existente da integração Android Debug Bridge. O componente verifica a assinatura do firmware e disponibiliza controles somente para um perfil auditado.",
-        "data": {"adb_entity": "Entidade Android Debug Bridge", "enable_writes": "Autorizar ajustes para assinatura auditada"}
+        "description": "Select an existing Android Debug Bridge entity. The integration checks the firmware signature before making controls available.",
+        "data": {"adb_entity": "Android Debug Bridge entity", "enable_writes": "Allow picture and sleep adjustments on verified firmware"}
       }
     },
-    "error": {"invalid_adb_entity": "Selecione uma entidade media_player da integração Android Debug Bridge."},
-    "abort": {"already_configured": "Esta entidade ADB já está configurada."}
+    "error": {"invalid_adb_entity": "Select a media_player entity from Android Debug Bridge."},
+    "abort": {"already_configured": "This ADB entity is already configured."}
   },
   "options": {
     "step": {
       "init": {
-        "title": "Entradas, sinal e permissão de ajustes",
-        "description": "Use {} para detectar HDMI pelos registros da TV ou informe um mapa JSON de IDs confirmados. Um mapa preenchido limita o controle às entradas cadastradas. O sensor de sinal é opcional e deve informar o formato ativo (SDR, HDR10, HDR10+, Dolby Vision ou HLG), não os formatos suportados.",
-        "data": {"enable_writes": "Autorizar ajustes para assinatura auditada", "input_map": "Mapa de entradas confirmado (JSON)", "signal_sensor": "Sensor validado do formato de vídeo ativo"}
+        "title": "Inputs, signal and write permission",
+        "description": "Use {} to detect HDMI using the TV's own records. To restrict control to specific inputs, enter a JSON map of confirmed IDs. The optional signal sensor must report the active format (SDR, HDR10, HDR10+, Dolby Vision or HLG).",
+        "data": {"enable_writes": "Allow picture and sleep adjustments on verified firmware", "input_map": "Confirmed input map (JSON)", "signal_sensor": "Verified active video format sensor"}
       }
     },
-    "error": {"invalid_input_map": "Mapa inválido. Cada entrada precisa de uma lista de IDs distintos e confirmados."}
+    "error": {"invalid_input_map": "Invalid map. Each input requires a list of distinct confirmed IDs."}
   }
 }

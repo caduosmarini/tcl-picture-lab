@@ -8,7 +8,8 @@ from unittest.mock import patch
 
 from custom_components.tcl_picture_lab.context import VideoContext
 from custom_components.tcl_picture_lab.protocol import PictureController
-from custom_components.tcl_picture_lab.source_probe import INPUT_PROPERTY, POWER_COMMAND, SourceProbe
+from custom_components.tcl_picture_lab.sleep_timer import READ_TIMER
+from custom_components.tcl_picture_lab.source_probe import HDMI_COMMAND, INPUT_PROPERTY, POWER_COMMAND, SourceProbe
 from test_protocol import FakeShell
 
 
@@ -23,6 +24,9 @@ class CoordinatorStub:
 
     def async_set_updated_data(self, data):
         self.data = data
+
+    def async_update_listeners(self):
+        pass
 
 
 class StoreStub:
@@ -56,11 +60,22 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.raw = "HW15"
         self.signal = "sdr"
         self.screen_on = True
+        self.sleep_ms = 1139000
+        self.sleep_changes = []
         self.hass = SimpleNamespace(states={"media_player.test_adb": SimpleNamespace(state="idle")}, storage={})
         self.entry = SimpleNamespace(entry_id="test")
         self.entity_id = "media_player.test_adb"
 
         async def shell(command):
+            if command == READ_TIMER:
+                return (
+                    f"0\n{self.sleep_ms}\n600000\nAttentive timeout: -1 ms\n"
+                    f"Sleep timeout: {self.sleep_ms} ms\nScreen off timeout: 600000 ms\n0"
+                )
+            if " put secure sleep_timeout " in command:
+                self.sleep_changes.append(command)
+                self.sleep_ms = int(command.split(" put secure sleep_timeout ")[1].split()[0])
+                return "TCL_TIMER_OK"
             if command == POWER_COMMAND:
                 if not self.screen_on:
                     return "mWakefulness=Asleep\nmScreenState=OFF"
@@ -70,6 +85,8 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
                 )
             if command == INPUT_PROPERTY:
                 return self.raw
+            if command == HDMI_COMMAND:
+                return f"{self.raw}\n{self.raw}"
             return await self.tv(command)
 
         async def signal_provider(source, raw):
@@ -86,6 +103,40 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
 
     def setter_calls(self):
         return [command for command in self.tv.commands if command.startswith("service call tcl_tv_display 100 ")]
+
+    async def test_sleep_timeout_confirmed_separately_from_picture_presets(self):
+        self.signal = "unknown"
+        await self.refresh()
+        self.assertTrue(self.coordinator.sleep_available)
+        await self.coordinator.async_set_sleep_timeout(1800)
+        self.assertEqual(self.coordinator.data["sleep_timer"].seconds, 1800)
+        self.assertEqual(self.sleep_ms, 1800000)
+        await self.coordinator.async_set_sleep_timeout(1800)
+        self.assertEqual(len(self.sleep_changes), 1)
+        self.assertEqual(self.setter_calls(), [])
+
+    async def test_sleep_timeout_rechecks_authentication_and_new_values(self):
+        for cause in ("disabled", "asleep", "firmware", "changed", "unlinked"):
+            with self.subTest(cause=cause):
+                self.coordinator.writes_enabled = cause != "disabled"
+                self.screen_on = cause != "asleep"
+                self.tv.sha = "a" * 64 if cause == "firmware" else self.controller.profile.jar_sha256
+                self.sleep_ms = 1200000 if cause == "changed" else 1139000
+                if cause == "unlinked":
+                    self.entity_id = None
+                with self.assertRaises(HAError):
+                    await self.coordinator.async_set_sleep_timeout(1800)
+                self.tv.sha = self.controller.profile.jar_sha256
+                self.sleep_ms = 1139000
+                await self.refresh()
+        self.assertFalse(self.sleep_changes)
+
+    async def test_unsupported_sleep_timer_preserves_picture_readings(self):
+        self.sleep_ms = -1
+        await self.refresh()
+        self.assertFalse(self.coordinator.sleep_available)
+        self.assertTrue(self.coordinator.direct_available)
+        self.assertEqual(len(self.coordinator.data["values"]), 10)
 
     async def test_unlinked_and_off_diagnostics_recover_without_writes(self):
         self.tv.commands.clear()

@@ -49,7 +49,7 @@ class CoordinatorEntityStub:
 class ADBRecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.tv = FakeShell()
-        self.responses = {POWER_COMMAND: SCREEN_OFF, INPUT_PROPERTY: "HW15"}
+        self.responses = {POWER_COMMAND: SCREEN_OFF, HDMI_COMMAND: "HW15\nHW15"}
         self.current = "media_player.renamed_tv"
         self.entry = SimpleNamespace(
             entry_id="picture_lab",
@@ -132,10 +132,15 @@ class ADBRecoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(call.kwargs["target"], {"entity_id": self.current})
             self.assertTrue(call.kwargs["blocking"] and call.kwargs["return_response"])
             command = data["command"]
-            if command.startswith("service call"):
-                self.assertIn(int(command.split()[3]), getters)
-            elif command not in (POWER_COMMAND, HDMI_COMMAND):
-                self.assertTrue(command.startswith(("getprop ", "sha256sum ")))
+            if command in (POWER_COMMAND, HDMI_COMMAND, INPUT_PROPERTY):
+                continue
+            for part in command.split("; "):
+                if part.startswith("service call"):
+                    self.assertIn(int(part.split()[3]), getters)
+                elif part.startswith("echo "):
+                    self.assertRegex(part, r"^echo __TCL_[0-9]+__$")
+                else:
+                    self.assertTrue(part.startswith(("getprop ", "sha256sum ")))
 
     async def change_state(self, value):
         hass, entity_id, callback = self.track_state.call_args.args
@@ -164,11 +169,38 @@ class ADBRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.readings["backlight"].available)
         self.assertEqual(self.status.extra_state_attributes["confirmed_readings"], [])
 
+    async def test_media_session_flapping_only_checks_power_until_real_sleep(self):
+        self.responses[POWER_COMMAND] = SCREEN_ON
+        await self.change_state("playing")
+        coordinator = self.entry.runtime_data
+        coordinator.async_update_listeners = Mock()
+        previous_calls = self.call.await_count
+        # async_set_updated_data would defer the scheduled poll on every oscillation.
+        with patch.object(coordinator, "async_set_updated_data") as publish:
+            for _ in range(3):
+                await self.change_state("off")
+                self.assertTrue(coordinator.adb_active)
+                self.assertIs(self.status.extra_state_attributes["screen_confirmed_on"], True)
+                await self.change_state("playing")
+            publish.assert_not_called()
+        coordinator.async_update_listeners.assert_called_once()
+        commands = [call.args[2]["command"] for call in self.call.await_args_list[previous_calls:]]
+        self.assertEqual(commands, [POWER_COMMAND] * 3)
+        self.assertTrue(self.readings["backlight"].available)
+
+        self.responses[POWER_COMMAND] = SCREEN_OFF
+        await self.change_state("off")
+        self.assertEqual(self.status.native_value, "adb_off")
+        self.assertFalse(self.readings["backlight"].available)
+        self.responses[POWER_COMMAND] = SCREEN_ON
+        await self.change_state("playing")
+        self.assertTrue(self.readings["backlight"].available)
+
     async def test_off_player_on_awake_hdmi_tv_recovers_on_periodic_refresh(self):
         raw = "com.tcl.tvinput/.TvPassThroughService/HDMI300004"
         self.responses[POWER_COMMAND] = SCREEN_ON
-        self.responses[INPUT_PROPERTY] = raw
         self.responses[HDMI_COMMAND] = (
+            f"{raw}\n"
             f"4: {raw}\n"
             "port_id: 3, type: HDMI_IN, address: 0x3000, cec: true\n"
             "mActiveSource: (0x04, 0x3000)\n"

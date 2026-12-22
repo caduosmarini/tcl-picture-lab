@@ -20,6 +20,7 @@ def parcel(value, status=0):
 
 class FakeShell:
     def __init__(self):
+        self.calls = []
         self.commands = []
         self.sha = protocol.REFERENCE_PROFILE.jar_sha256
         self.device = "G08"
@@ -29,6 +30,18 @@ class FakeShell:
         self.ignore_next_set = False
 
     async def __call__(self, command):
+        self.calls.append(command)
+        if command.startswith("echo __TCL_"):
+            lines = []
+            for step in command.split("; "):
+                if step.startswith("echo "):
+                    lines.append(step.removeprefix("echo "))
+                else:
+                    lines.append(self._execute(step).rstrip("\n"))
+            return "\n".join(lines)
+        return self._execute(command)
+
+    def _execute(self, command):
         self.commands.append(command)
         props = {
             "getprop ro.product.device": self.device,
@@ -101,6 +114,86 @@ class ControllerTests(unittest.IsolatedAsyncioTestCase):
         self.shell = FakeShell()
         self.controller = protocol.PictureController(self.shell)
 
+    async def read_with_response(self, target, transform):
+        async def shell(command):
+            response = await self.shell(command)
+            return transform(response) if target in command else response
+
+        return await protocol.PictureController(shell).read_all()
+
+    async def test_snapshot_takes_two_calls_in_verified_order(self):
+        values = await self.controller.read_all()
+        self.assertEqual(set(values), set(protocol.SETTINGS))
+        firmware, getters = self.shell.calls
+        self.assertEqual(firmware.count("getprop "), 4)
+        self.assertNotIn("service call", firmware)
+        self.assertTrue(firmware.endswith(f"sha256sum {protocol.DISPLAY_JAR}; echo __TCL_5__"))
+        mode = "service call tcl_tv_display 27"
+        self.assertTrue(getters.startswith(f"echo __TCL_0__; {mode}; "))
+        self.assertTrue(getters.endswith(f"; {mode}; echo __TCL_12__"))
+        self.assertEqual(getters.count(mode), 3)
+        self.assertEqual(getters.count("service call"), len(protocol.SETTINGS) + 2)
+
+    async def test_snapshot_rejects_unknown_or_incomplete_firmware_before_binder(self):
+        for device, sha in (("G08", "f" * 64), ("G08", "invalid"), ("", self.shell.sha)):
+            self.shell.device, self.shell.sha = device, sha
+            with self.subTest(device=device, sha=sha), self.assertRaises(protocol.DisplayError):
+                await self.controller.read_all()
+        self.assertFalse(any("service call" in command for command in self.shell.calls))
+
+    async def test_malformed_batches_are_never_used(self):
+        damage = {
+            "truncated": lambda s: s.rsplit("\n", 1)[0],
+            "missing": lambda s: s.replace("__TCL_2__\n", ""),
+            "repeated": lambda s: s.replace("__TCL_2__", "__TCL_2__\n__TCL_2__"),
+            "swapped": lambda s: s.replace("_1__", "_x__").replace("_2__", "_1__").replace("_x__", "_2__"),
+            "extra": lambda s: s + "\n__TCL_99__",
+            "prefix": lambda s: "warning\n" + s,
+            "suffix": lambda s: s + "\nwarning",
+            "empty": lambda s: "",
+        }
+        for target in ("getprop", "service call"):
+            for kind, transform in damage.items():
+                with self.subTest(target=target, kind=kind):
+                    self.shell.calls.clear()
+                    with self.assertRaisesRegex(protocol.DisplayError, "ADB batch"):
+                        await self.read_with_response(target, transform)
+                    self.assertEqual(len(self.shell.calls), 1 if target == "getprop" else 2)
+
+    async def test_mixed_getter_responses_keep_their_positions(self):
+        def mixed(response):
+            response = response.replace("Result: Parcel(00000000 00000032)", "")
+            response = response.replace("Result: Parcel(00000000 0000003c)", "Permission denied")
+            response = response.replace(
+                "Result: Parcel(00000000 00000027)",
+                "Result: Parcel(\n  0x00000000: 00000000 00000027 '....'...'\n)",
+            )
+            return response.replace("\n", "\r\n")
+
+        self.shell.values["hue"] = 39
+        values = await self.read_with_response("service call", mixed)
+        self.assertEqual(set(values), set(protocol.SETTINGS) - {"backlight", "contrast"})
+        self.assertEqual(values["hue"], 39)
+
+    async def test_mode_must_be_readable_and_consistent_throughout_batch(self):
+        self.shell.values["picture_mode"] = 11
+        for position in range(3):
+            for changed in (parcel(12), "Permission denied"):
+                def change_mode(response):
+                    lines = response.splitlines()
+                    modes = [i for i, line in enumerate(lines) if line == "Result: Parcel(00000000 0000000b)"]
+                    lines[modes[position]] = changed
+                    return "\n".join(lines)
+
+                with self.subTest(position=position, changed=changed), self.assertRaises(protocol.DisplayError):
+                    await self.read_with_response("service call", change_mode)
+
+    async def test_profile_without_mode_keeps_first_and_last_getters(self):
+        settings = {key: protocol.SETTINGS[key] for key in ("backlight", "contrast")}
+        profile = protocol.DisplayProfile(self.shell.sha, settings)
+        values = await protocol.PictureController(self.shell, profile).read_all()
+        self.assertEqual(values, {"backlight": 50, "contrast": 60})
+
     async def test_read_all_skips_invalid_getter(self):
         self.shell.values["hue"] = 101
         values = await self.controller.read_all()
@@ -110,7 +203,7 @@ class ControllerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_read_all_transport_failure(self):
         async def broken_shell(command):
-            if command.startswith("service call"):
+            if "service call" in command:
                 raise TimeoutError("offline")
             return await self.shell(command)
         controller = protocol.PictureController(broken_shell)
@@ -123,6 +216,7 @@ class ControllerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_two_way_write(self):
         self.assertEqual(await self.controller.set("backlight", 42), 42)
+        self.assertEqual(self.shell.calls[-3:], self.shell.commands[-3:])
         self.assertEqual(self.shell.commands[-3:], [
             "service call tcl_tv_display 101",
             "service call tcl_tv_display 100 i32 0 i32 42 i32 2",

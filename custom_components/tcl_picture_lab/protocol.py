@@ -122,28 +122,55 @@ class PictureController:
         self._lock = asyncio.Lock()
 
     async def identify(self) -> str:
-        response = await self.shell(f"sha256sum {DISPLAY_JAR}")
+        return self._parse_jar_hash(await self.shell(f"sha256sum {DISPLAY_JAR}"))
+
+    @staticmethod
+    def _parse_jar_hash(response: str) -> str:
         match = re.fullmatch(r"\s*([0-9a-fA-F]{64})\s+" + re.escape(DISPLAY_JAR) + r"\s*", response)
         if match is None:
             raise DisplayError("The display JAR SHA-256 could not be read")
         return match.group(1).lower()
 
+    async def _read_batch(self, commands: list[str]) -> list[str]:
+        """Frame each read, including empty and multiline results, in a single ADB call."""
+        markers = [f"__TCL_{index}__" for index in range(len(commands) + 1)]
+        steps = [f"echo {markers[0]}"]
+        for command, marker in zip(commands, markers[1:], strict=True):
+            steps.extend((command, f"echo {marker}"))
+
+        response = await self.shell("; ".join(steps))
+        lines = response.strip().splitlines()
+        offsets = [i for i, line in enumerate(lines) if "__TCL_" in line]
+        if (
+            [lines[i] for i in offsets] != markers
+            or offsets[0] != 0
+            or offsets[-1] != len(lines) - 1
+        ):
+            raise DisplayError("Invalid or incomplete ADB batch")
+        return [
+            "\n".join(lines[start + 1:end]).strip()
+            for start, end in zip(offsets, offsets[1:])
+        ]
+
     async def firmware_info(self) -> dict[str, str]:
-        result = {}
-        for key, prop in (
+        properties = (
             ("device", "ro.product.device"),
             ("android_version", "ro.build.version.release"),
             ("firmware", "ro.software.version_id"),
             ("fingerprint", "ro.build.fingerprint"),
-        ):
-            value = (await self.shell(f"getprop {prop}")).strip()
+        )
+        commands = [f"getprop {prop}" for _, prop in properties]
+        commands.append(f"sha256sum {DISPLAY_JAR}")
+        *values, jar_response = await self._read_batch(commands)
+        result = {}
+        for (key, prop), value in zip(properties, values, strict=True):
             if not value or "\n" in value or "\r" in value:
                 raise DisplayError(f"Missing or invalid firmware property {prop}")
             result[key] = value
-        result["jar_sha256"] = await self.identify()
+        result["jar_sha256"] = self._parse_jar_hash(jar_response)
         return result
 
-    async def _verify(self) -> None:
+    async def verify_firmware(self) -> None:
         info = await self.firmware_info()
         if (info["jar_sha256"] != self.profile.jar_sha256
                 or info["device"] != self.profile.device
@@ -161,38 +188,56 @@ class PictureController:
         except KeyError as error:
             raise DisplayError(f"Unsupported setting: {name}") from error
 
-    async def _call(self, code: int, args: tuple[int, ...]) -> int:
+    @staticmethod
+    def _binder_command(code: int, args: tuple[int, ...]) -> str:
         command = f"service call tcl_tv_display {code}"
         for arg in args:
             command += f" i32 {arg}"
-        return parse_parcel(await self.shell(command))
+        return command
 
-    async def _read(self, setting: Setting) -> int:
-        value = await self._call(setting.getter, setting.getter_args)
+    @staticmethod
+    def _parse_reading(setting: Setting, response: str) -> int:
+        value = parse_parcel(response)
         if not setting.minimum <= value <= setting.maximum:
             raise DisplayError(f"Unexpected setting value: {value}")
         return value
 
+    async def _read(self, setting: Setting) -> int:
+        command = self._binder_command(setting.getter, setting.getter_args)
+        return self._parse_reading(setting, await self.shell(command))
+
     async def read(self, setting: str) -> int:
         spec = self._setting(setting)
         async with self._lock:
-            await self._verify()
+            await self.verify_firmware()
             return await self._read(spec)
 
     async def read_all(self) -> dict[str, int]:
         """Collect supported scalar results, checking firmware once per batch."""
         async with self._lock:
-            await self._verify()
+            # Verify in Python before sending any firmware-specific Binder code.
+            await self.verify_firmware()
+            settings = self.profile.settings
+            if not settings:
+                return {}
+            reads = list(settings.values())
+            mode_spec = settings.get("picture_mode")
+            if mode_spec:
+                reads = [mode_spec, *reads, mode_spec]
+            commands = [self._binder_command(spec.getter, spec.getter_args) for spec in reads]
+            responses = await self._read_batch(commands)
+            readings = responses[1:-1] if mode_spec else responses
             values = {}
-            mode_spec = self.profile.settings.get("picture_mode")
-            initial_mode = await self._read(mode_spec) if mode_spec else None
-            for name, spec in self.profile.settings.items():
+            for (name, spec), response in zip(settings.items(), readings, strict=True):
                 try:
-                    values[name] = await self._read(spec)
+                    values[name] = self._parse_reading(spec, response)
                 except DisplayError:
                     continue
-            if mode_spec and (values.get("picture_mode") != initial_mode or await self._read(mode_spec) != initial_mode):
-                raise DisplayError("Picture mode changed during snapshot")
+            if mode_spec:
+                initial_mode = self._parse_reading(mode_spec, responses[0])
+                final_mode = self._parse_reading(mode_spec, responses[-1])
+                if values.get("picture_mode") != initial_mode or final_mode != initial_mode:
+                    raise DisplayError("Picture mode changed during snapshot")
             return values
 
     def validate_setting(self, setting: str, value: int) -> None:
@@ -206,7 +251,7 @@ class PictureController:
         self.validate_setting(setting, value)
         spec = self._setting(setting)
         async with self._lock:
-            await self._verify()
+            await self.verify_firmware()
             previous = await self._read(spec)
             if expected_picture_mode is not None:
                 if await self._read(self._setting("picture_mode")) != expected_picture_mode:
@@ -215,7 +260,8 @@ class PictureController:
                 await guard()
             if previous == value:
                 return previous
-            result = await self._call(spec.setter, spec.setter_prefix + (value,) + spec.setter_suffix)
+            command = self._binder_command(spec.setter, spec.setter_prefix + (value,) + spec.setter_suffix)
+            result = parse_parcel(await self.shell(command))
             if result != 1:
                 raise DisplayError(f"TV rejected setting change: {result}")
             actual = await self._read(spec)

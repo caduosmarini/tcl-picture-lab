@@ -15,12 +15,20 @@ POWER_COMMAND = (
     "dumpsys display | grep -E '^[[:space:]]*(Display Power Controllers:|mScreenState=|mScreenReady=)'"
 )
 HDMI_COMMAND = (
+    INPUT_PROPERTY + "; "
     r"dumpsys tv_input | grep -E '^[[:space:]]*(TvInputHardwareInfo .*hdmi_port=|"
     r"[0-9]+: com\.tcl\.tvinput/\.TvPassThroughService/(HDMI|HW))'; "
     "dumpsys hdmi_control | grep -E '^[[:space:]]*(port_id:|mActiveSource:)'; "
     + INPUT_PROPERTY
 )
 TCL_HDMI = re.compile(r"com\.tcl\.tvinput/\.TvPassThroughService/(HW\d+|HDMI[0-9A-Fa-f]{6})")
+CHANNEL_PLUS = "com.tcl.channelplus/com.tcl.iptv.service.InputService"
+# Redact unrelated sessions and windows on the TV. Multiple results fail closed.
+CHANNEL_PLUS_CHECK = (
+    r"dumpsys tv_input | grep -E '^[[:space:]]*inputId: ' | sed -E 's/^[[:space:]]*inputId: //; /^com\.tcl\.channelplus\/com\.tcl\.iptv\.service\.InputService$/!s/.*/other/'; "
+    r"dumpsys window displays | grep 'mCurrentFocus=' | sed -E '/[[:space:]]com\.tcl\.tv\/com\.tcl\.tv\.TVActivity\}$/!s/.*/other/; /TVActivity/s/.*/tv-focus/'; "
+    + INPUT_PROPERTY
+)
 
 
 def screen_is_on(response: str) -> bool:
@@ -143,10 +151,23 @@ class SourceProbe:
         return screen_is_on(await self.shell(POWER_COMMAND))
 
     async def observe_source(self) -> SourceObservation:
-        raw = input_identifier(await self.shell(INPUT_PROPERTY))
-        source = self.input_map.get(raw.rsplit("/", 1)[-1], "unknown") if raw else "unknown"
-        if raw and not self.input_map and TCL_HDMI.fullmatch(raw):
-            source = hdmi_source(raw, await self.shell(HDMI_COMMAND))
+        if self.input_map:
+            raw = input_identifier(await self.shell(INPUT_PROPERTY))
+            source = self.input_map.get(raw.rsplit("/", 1)[-1], "unknown") if raw else "unknown"
+        else:
+            # Bracket the hardware/CEC dump with two independent input reads
+            # in one ADB round trip. A truncated dump never confirms a port.
+            first, _, ports = (await self.shell(HDMI_COMMAND)).strip().partition("\n")
+            raw = input_identifier(first)
+            if not ports or ports.splitlines()[-1].strip() != first.strip():
+                raise ContextError("A entrada mudou durante a identificação da porta HDMI.")
+            source = hdmi_source(raw, ports) if raw and TCL_HDMI.fullmatch(raw) else "unknown"
+            if raw == CHANNEL_PLUS:
+                evidence = (await self.shell(CHANNEL_PLUS_CHECK)).strip().splitlines()
+                if not evidence or evidence[-1] != raw:
+                    raise ContextError("A entrada mudou durante a verificação da TV ao vivo.")
+                if evidence == [raw, "tv-focus", raw]:
+                    source = "tv"
         app = foreground_app(await self.shell(APP_COMMAND)) if source == "apps" else None
         signal = normalize_signal(await self.signal_provider(source, raw))
         return SourceObservation(raw, source, signal, app)

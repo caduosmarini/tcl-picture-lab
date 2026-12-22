@@ -1,4 +1,4 @@
-# TCL Picture Lab 0.2.1
+# TCL Picture Lab 0.2.2
 
 Integração experimental e independente para ajustar a imagem de TVs TCL no Home Assistant usando a integração Android Debug Bridge. O componente reutiliza a entidade ADB configurada no HA e a resposta síncrona de `androidtv.adb_command`.
 
@@ -38,7 +38,9 @@ A instalação por URL independe da inclusão no catálogo padrão do HACS. O Ma
 
 ## O que foi implementado
 
-O componente cria entidades agrupadas em um dispositivo TCL Picture Lab. Com um perfil verificado e a TV acessível, faz leituras a cada 60 segundos. Em uma configuração autorizada para escrita, mostra os controles indicados abaixo. As alterações persistem no modo de imagem e na entrada de vídeo atuais.
+O componente cria entidades agrupadas em um dispositivo TCL Picture Lab. Com um perfil verificado e a TV acessível, agenda novas leituras em intervalos de 60 segundos. O componente consulta a identidade do firmware em um lote e só depois da validação envia o lote de leituras de imagem. Confere a entrada e o modo antes e depois das leituras. Cada escrita continua individual e exige confirmação por nova leitura.
+
+Em uma configuração autorizada para escrita, o componente mostra os controles indicados abaixo. As alterações persistem no modo de imagem e na entrada de vídeo atuais.
 
 | Ajuste | Leitura | Controle |
 |---|---|---|
@@ -52,6 +54,20 @@ O componente cria entidades agrupadas em um dispositivo TCL Picture Lab. Com um 
 | Temperatura de cor | Código efetivo | Sensor |
 | Modo de imagem | Código efetivo | Sensor |
 | Filtro de luz azul | Código efetivo | Sensor |
+
+## Indicadores por fonte
+
+O dispositivo inclui seis sensores binários para automações, mesmo em modo de leitura. **HDMI 1 ativa** a **HDMI 4 ativa**, **TV ao vivo ativa** e **Aplicativos ativos** compartilham a leitura da fonte atual. Com entrada e modo identificados, apenas um fica ligado. Quando a fonte não pode ser confirmada, todos ficam indisponíveis. O indicador de aplicativos depende de um ID mapeado para `apps` e da identificação do aplicativo em primeiro plano.
+
+Os indicadores não trocam a entrada da TV. Eles mostram qual fonte está sendo usada e não informam se há um cabo conectado ou um equipamento ligado nas outras portas. Os ajustes de imagem continuam compartilhados e atuam na fonte atual. Para guardar valores diferentes por entrada, use os perfis descritos abaixo.
+
+## Repouso por inatividade
+
+Em **Configuração** no dispositivo TCL Picture Lab, o campo **Repouso por inatividade** usa segundos inteiros. Por exemplo, use `1800` para 30 minutos ou `3600` para uma hora. Anote o valor anterior se quiser restaurá-lo. É preciso habilitar a autorização de ajustes e manter a TV ligada. A integração nunca desperta a TV automaticamente.
+
+Esse tempo vale para o usuário ativo do Android, independentemente da entrada e do perfil de imagem. O componente altera somente `secure sleep_timeout`. Antes de aceitar o valor, compara o ajuste com a política efetiva do Android e confere o usuário. O mínimo respeita o tempo de descanso da tela e o limite inferior de 60 segundos. O máximo é de 12 horas, reduzido quando o Android impõe um limite menor por inatividade. Se a leitura for ambígua, estiver desativada ou ficar fora desses limites, apenas esse controle fica indisponível.
+
+O tempo é contado desde a última atividade. O descanso de tela, o temporizador regressivo da TCL e comandos HDMI-CEC podem afetar o que acontece na tela. Esse controle mantém os demais ajustes de energia intactos. Consulte as [opções de energia da TCL](https://support.tcl.com/tcl-google-tv-walkthrough-settings?kb_language=en_US) e o [gerenciamento de energia do Android 14](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android14-release/services/core/java/com/android/server/power/PowerManagerService.java).
 
 ## Ajustes independentes por entrada, sinal e modo de imagem
 
@@ -69,6 +85,8 @@ Exemplo conceitual para a Apple TV, supondo que ela esteja na HDMI1. Os números
 O componente disponibiliza sensores de entrada, formato, aplicativo e modo ativos, com diagnóstico do ID bruto. Os controles diretos atuam somente no contexto corrente. A seleção de perfis disponibiliza apenas os nomes do contexto completo identificado, e corresponde aos valores efetivamente lidos. Um perfil pode ser definido e removido do armazenamento mesmo com outra entrada ativa. Ele somente é enviado à TV quando a entrada, o sinal e o modo correspondem ao solicitado.
 
 O componente consulta `sys.tcl.inputid` e o modo de imagem atual. Com o mapa vazio (`{}`), procura o identificador completo do serviço de entrada TCL no registro `tv_input` do Android. Para portas físicas, exige a associação do hardware à porta HDMI. Para dispositivos CEC, também exige que os endereços lógico e físico da fonte ativa coincidam com o alias e com a porta registrada no serviço HDMI. Uma mudança durante a consulta invalida a leitura. Se faltar confirmação, a entrada fica desconhecida.
+
+Com o mapa vazio, o TCL Channel Plus é identificado como `tv` quando o serviço de entrada corresponde à única sessão de TV observada, a atividade de TV ao vivo está em primeiro plano e a entrada continua a mesma após a consulta.
 
 Para limitar o controle a entradas cadastradas ou identificar outras fontes, configure um mapa JSON com sufixos conferidos na sua TV, como `{"HDMI1":["HW15"],"HDMI3":["HW17","HDMI300004"]}`. Os IDs são ilustrativos. Um mapa preenchido tem precedência e desativa a detecção automática das demais entradas.
 
@@ -117,7 +135,7 @@ O diagnóstico informa `adb_entity_id` (a entidade Android Debug Bridge resolvid
 - `adb_entity_not_linked`: a configuração original não resolve uma entidade ADB habilitada e correspondente.
 - `adb_state_missing`: a entidade registrada ainda não tem estado no Home Assistant.
 - `adb_off` indica que o reprodutor reportou `off` e a TV não confirmou uma tela ativa e estável. O Android pode reportar o reprodutor desligado durante a exibição de HDMI. Nesse caso, o Picture Lab verifica a energia e a tela por ADB, sem enviar comandos de ativação. O atributo `screen_confirmed_on` mostra o resultado dessa verificação, ou fica vazio se ela não foi necessária.
-- `adb_unknown`, `adb_standby` e `adb_unavailable` suspendem as consultas. A integração acompanha mudanças de disponibilidade e mantém a atualização periódica de 60 segundos.
+- `adb_unknown`, `adb_standby` e `adb_unavailable` suspendem as consultas. A integração acompanha mudanças de disponibilidade e mantém a atualização periódica. Oscilações entre reprodução e `off` durante uma leitura não enfileiram outra leitura completa.
 - `context_incomplete` indica que todas as leituras foram realizadas e que algum dado do contexto ainda está ausente. Se a entrada e o modo estiverem confirmados, os controles manuais autorizados ficam disponíveis. Os perfis e a curva de luz exigem também o sinal ativo e, para aplicativos, o pacote em primeiro plano.
 
 Antes de cada ajuste, o componente exige confirmação de tela ligada, confere novamente a entrada e o sinal e valida o vínculo ADB. Consulte a [documentação da integração Android Debug Bridge](https://www.home-assistant.io/integrations/androidtv/#custom-state-detection) para detalhes sobre a detecção do estado de reprodução.

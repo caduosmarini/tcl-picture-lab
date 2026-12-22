@@ -1,5 +1,6 @@
 """Exercise config entry setup and unload with fake HA registries and services."""
 
+import asyncio
 import sys
 from types import ModuleType, SimpleNamespace
 import unittest
@@ -28,7 +29,9 @@ class EntryLifecycleTests(unittest.IsolatedAsyncioTestCase):
         helpers = ModuleType("homeassistant.helpers")
         helpers.entity_registry = SimpleNamespace(async_get=MagicMock(return_value=registry), EVENT_ENTITY_REGISTRY_UPDATED="entity_registry_updated")
         coordinator = SimpleNamespace(
-            data={"adb_entity_id": entity_id, "adb_entity_state": "off"},
+            data={"adb_entity_id": entity_id, "adb_entity_state": "off", "values": {}},
+            adb_state=SimpleNamespace(state="off"),
+            operation_lock=asyncio.Lock(),
             async_load_presets=AsyncMock(),
             async_request_refresh=AsyncMock(),
             state_is_active=lambda state: state is not None and state.state not in ("off", "unavailable", "unknown"),
@@ -85,10 +88,25 @@ class EntryLifecycleTests(unittest.IsolatedAsyncioTestCase):
         await old_state_callback(SimpleNamespace(data={"old_state": event.data["new_state"], "new_state": event.data["new_state"]}))
         coordinator.async_request_refresh.assert_awaited_once()
 
+        # Availability events still matter during a read, but oscillating media
+        # sessions must not enqueue back-to-back snapshots.
+        coordinator.async_request_refresh.reset_mock()
+        async with coordinator.operation_lock:
+            await old_state_callback(event)
+            await old_state_callback(SimpleNamespace(data={
+                "old_state": event.data["new_state"], "new_state": event.data["old_state"],
+            }))
+            coordinator.async_request_refresh.assert_not_awaited()
+            await old_state_callback(SimpleNamespace(data={
+                "old_state": event.data["old_state"], "new_state": SimpleNamespace(state="unknown"),
+            }))
+            coordinator.async_request_refresh.assert_awaited_once()
+
         # The configured display ID is stale; follow the original registry identity.
         renamed = "media_player.renamed_adb"
         registry.async_get_entity_id.return_value = renamed
         await hass.bus.async_listen.call_args.args[1](None)
+        self.assertEqual(coordinator.async_request_refresh.await_count, 2)
         unsubscribe.assert_called_once()
         self.assertEqual(track_state.call_args.args[1], renamed)
         hass.services.async_call.return_value = {renamed: {"adb_response": "G08"}}

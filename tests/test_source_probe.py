@@ -2,6 +2,7 @@ import unittest
 
 from custom_components.tcl_picture_lab.context import ContextError
 from custom_components.tcl_picture_lab.source_probe import (
+    CHANNEL_PLUS, CHANNEL_PLUS_CHECK,
     APP_COMMAND, HDMI_COMMAND, INPUT_PROPERTY, SourceProbe, ambient_backlight,
     hdmi_source, input_identifier, normalize_signal, parse_input_map, screen_is_on,
 )
@@ -58,6 +59,41 @@ class SourceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(hdmi_source(self.raw, hardware + "\n" + ports), "unknown")
         with self.assertRaises(ContextError):
             hdmi_source(self.raw, ports + "\nHW16")
+
+    async def test_automatic_input_brackets_the_port_check_in_one_call(self):
+        hardware = "TvInputHardwareInfo {id=15, type=9, audio_type=0, hdmi_port=2, cable_connection_status=2}"
+        response = f"{self.raw}\n{hardware}\n15: {self.raw}\n{self.raw}"
+
+        async def shell(command):
+            self.calls.append(command)
+            return response
+
+        probe = SourceProbe(shell, {}, self.probe.signal_provider)
+        observation = await probe.observe_source()
+        self.assertEqual(observation.source, "HDMI2")
+        self.assertEqual(self.calls, [HDMI_COMMAND])
+        self.assertTrue(HDMI_COMMAND.startswith(INPUT_PROPERTY + "; "))
+        self.assertTrue(HDMI_COMMAND.endswith("; " + INPUT_PROPERTY))
+        for response in (response.rsplit("\n", 1)[0], response + "0", self.raw):
+            with self.assertRaises(ContextError):
+                await probe.observe_source()
+
+    async def test_channel_plus_requires_the_session_focus_and_a_stable_input(self):
+        async def shell(command):
+            if command == HDMI_COMMAND:
+                return f"{CHANNEL_PLUS}\n{CHANNEL_PLUS}"
+            self.assertEqual(command, CHANNEL_PLUS_CHECK)
+            return evidence
+
+        probe = SourceProbe(shell, {}, self.probe.signal_provider)
+        evidence = f"{CHANNEL_PLUS}\ntv-focus\n{CHANNEL_PLUS}"
+        self.assertEqual((await probe.observe_source()).source, "tv")
+        for evidence in (f"other\ntv-focus\n{CHANNEL_PLUS}", f"{CHANNEL_PLUS}\nother\n{CHANNEL_PLUS}",
+                         f"{CHANNEL_PLUS}\nother\ntv-focus\n{CHANNEL_PLUS}", CHANNEL_PLUS):
+            self.assertEqual((await probe.observe_source()).source, "unknown")
+        evidence = f"{CHANNEL_PLUS}\ntv-focus\nHW15"
+        with self.assertRaises(ContextError):
+            await probe.observe_source()
 
     async def test_cec_does_not_guess_from_alias_or_replace_explicit_map(self):
         self.raw = "com.tcl.tvinput/.TvPassThroughService/HDMI100004"
