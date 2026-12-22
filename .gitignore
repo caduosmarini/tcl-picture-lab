@@ -1,0 +1,28 @@
+# Python and test artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+
+# Local configuration and credentials
+.env
+.env.*
+secrets.yaml
+.storage/
+*.key
+*.pem
+*.p12
+*.pfx
+adbkey*
+*.log
+*.db
+*.sqlite*
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

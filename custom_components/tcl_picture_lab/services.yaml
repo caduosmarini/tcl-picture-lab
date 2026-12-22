@@ -1,0 +1,162 @@
+save_preset:
+  name: Salvar perfil da imagem
+  description: Captura os ajustes com leitura e escrita confirmadas da entrada, sinal e modo atuais.
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: tcl_picture_lab
+    name:
+      required: true
+      selector:
+        text:
+    replace:
+      default: false
+      selector:
+        boolean:
+    settings:
+      selector:
+        select:
+          multiple: true
+          options:
+            - {label: Iluminação do painel, value: backlight}
+            - {label: Contraste, value: contrast}
+            - {label: Contraste dinâmico, value: dynamic_contrast}
+            - {label: Espaço de cor, value: color_space}
+apply_preset:
+  name: Aplicar perfil de imagem
+  description: Aplica um perfil salvo apenas se entrada, sinal e modo ativos coincidirem.
+  fields: &context_fields
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: tcl_picture_lab
+    name:
+      required: true
+      selector:
+        text:
+    source:
+      required: true
+      selector:
+        select:
+          options: [HDMI1, HDMI2, HDMI3, HDMI4, apps, tv]
+    signal:
+      required: true
+      selector:
+        select:
+          options: [sdr, hdr10, hdr10plus, dolby_vision, hlg]
+    picture_mode:
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 60
+          mode: box
+    app:
+      selector:
+        text:
+remove_preset:
+  name: Remover perfil de imagem
+  description: Remove somente o perfil salvo com nome e contexto correspondentes.
+  fields: *context_fields
+define_preset:
+  name: Definir perfil de imagem
+  description: Salva valores para um contexto específico, inclusive uma entrada inativa, sem aplicá-los à TV.
+  fields:
+    <<: *context_fields
+    replace:
+      default: false
+      selector:
+        boolean:
+    backlight:
+      selector:
+        number:
+          min: 0
+          max: 100
+    contrast:
+      selector:
+        number:
+          min: 0
+          max: 100
+    dynamic_contrast:
+      selector:
+        number:
+          min: 0
+          max: 2
+          mode: box
+    color_space:
+      selector:
+        number:
+          min: 0
+          max: 3
+          mode: box
+ambient_backlight:
+  name: Brilho conforme luz ambiente
+  description: Calcula a iluminação do painel a partir de um sensor de lux e do contexto explícito; aplica apenas diferenças acima do mínimo configurado.
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: tcl_picture_lab
+    source:
+      required: true
+      selector:
+        select:
+          options: [HDMI1, HDMI2, HDMI3, HDMI4, apps, tv]
+    signal:
+      required: true
+      selector:
+        select:
+          options: [sdr, hdr10, hdr10plus, dolby_vision, hlg]
+    picture_mode:
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 60
+          mode: box
+    app:
+      selector:
+        text:
+    lux_sensor:
+      required: true
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+              device_class: illuminance
+    dark_lux:
+      default: 5
+      selector:
+        number:
+          min: 0
+          max: 10000
+          mode: box
+    bright_lux:
+      default: 300
+      selector:
+        number:
+          min: 1
+          max: 10000
+          mode: box
+    low:
+      default: 15
+      selector:
+        number:
+          min: 0
+          max: 100
+    high:
+      default: 80
+      selector:
+        number:
+          min: 0
+          max: 100
+    min_change:
+      default: 5
+      selector:
+        number:
+          min: 1
+          max: 100

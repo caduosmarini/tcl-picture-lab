@@ -1,0 +1,23 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "TCL Picture Lab",
+        "description": "Selecione uma entidade existente da integração Android Debug Bridge. O componente verifica a assinatura do firmware e disponibiliza controles somente para um perfil auditado.",
+        "data": {"adb_entity": "Entidade Android Debug Bridge", "enable_writes": "Autorizar ajustes para assinatura auditada"}
+      }
+    },
+    "error": {"invalid_adb_entity": "Selecione uma entidade media_player da integração Android Debug Bridge."},
+    "abort": {"already_configured": "Esta entidade ADB já está configurada."}
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Entradas, sinal e permissão de ajustes",
+        "description": "Informe apenas IDs de entrada observados e confirmados fisicamente, em JSON. O sensor de sinal é opcional e deve informar o formato ativo (SDR, HDR10, HDR10+, Dolby Vision ou HLG), não os formatos suportados.",
+        "data": {"enable_writes": "Autorizar ajustes para assinatura auditada", "input_map": "Mapa de entradas confirmado (JSON)", "signal_sensor": "Sensor validado do formato de vídeo ativo"}
+      }
+    },
+    "error": {"invalid_input_map": "Mapa inválido. Cada entrada precisa de uma lista de IDs distintos e confirmados."}
+  }
+}
