@@ -3,8 +3,8 @@
     "step": {
       "user": {
         "title": "TCL Picture Lab",
-        "description": "Select an Android Debug Bridge media player. Start in read-only mode and verify the readings. Enabling controls permits experimental adjustments and on-screen navigation.",
-        "data": {"adb_entity": "Android Debug Bridge entity", "enable_writes": "Allow TV controls and shortcuts for picture, audio, inputs, HDMI-CEC and power"}
+        "description": "Select an Android Debug Bridge media player. Start in read-only mode and verify the readings. Enabling controls permits experimental changes over ADB.",
+        "data": {"adb_entity": "Android Debug Bridge entity", "enable_writes": "Allow TV controls for picture, audio, inputs, HDMI-CEC and power"}
       }
     },
     "error": {"invalid_adb_entity": "Select a media_player entity from Android Debug Bridge."},
@@ -14,8 +14,8 @@
     "step": {
       "init": {
         "title": "Inputs, signal and write permission",
-        "description": "Use {} for automatic HDMI and TCL Channel Plus detection, or enter a JSON map of confirmed IDs. The optional sensor must report the active video format. Some controls navigate menus on the TV. Automatic SDR brightness has its own switch.",
-        "data": {"enable_writes": "Allow TV controls and shortcuts for picture, audio, inputs, HDMI-CEC and power", "input_map": "Confirmed input map (JSON)", "signal_sensor": "Verified active video format sensor"}
+        "description": "Use {} for automatic HDMI and TCL Channel Plus detection, or enter a JSON map of confirmed IDs. The optional sensor must report the active video format. Automatic SDR brightness has its own switch.",
+        "data": {"enable_writes": "Allow TV controls for picture, audio, inputs, HDMI-CEC and power", "input_map": "Confirmed input map (JSON)", "signal_sensor": "Verified active video format sensor"}
       }
     },
     "error": {"invalid_input_map": "Invalid map. Each input requires a list of distinct confirmed IDs."}

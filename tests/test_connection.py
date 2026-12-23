@@ -8,7 +8,9 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
-from custom_components.tcl_picture_lab.connection import NETWORK_COMMAND, connection_details, parse_network
+from custom_components.tcl_picture_lab.connection import (
+    NETWORK_COMMAND, _FRAMEWORK_SHA256, connection_details, parse_network,
+)
 from custom_components.tcl_picture_lab.const import CONF_ADB_ENTRY_ID
 from custom_components.tcl_picture_lab.features import parse_extras
 
@@ -37,12 +39,12 @@ class NetworkTests(unittest.TestCase):
     def test_invalid_or_duplicate_property_is_not_a_port(self):
         for value in ("", "-1", "0", "65536", "123456", "12.5", "12 34", "+22", "true", "42=value"):
             with self.subTest(value=value):
-                self.assertEqual(parse_network([f"{TCP}={value}"]), {
+                self.assertEqual(parse_network([f"{TLS}={value}"]), {
                     "addresses": (), "port": None, "origin": None,
                 })
         self.assertIsNone(parse_network([f"{TCP}=5000", f"{TCP}=5000"])["port"])
         self.assertEqual(parse_network([f"{TLS}=42000", f"{TLS}=42001", f"{TCP}=5555"]), {
-            "addresses": (), "port": 5555, "origin": "ADB TCP",
+            "addresses": (), "port": None, "origin": None,
         })
         for port in (1, 65535):
             self.assertEqual(parse_network([f"{TLS}={port}"])["port"], port)
@@ -64,8 +66,9 @@ class NetworkTests(unittest.TestCase):
     def test_shell_only_returns_tv_interfaces_and_numeric_debug_properties(self):
         script = (
             'ip() { test "$*" = "-o -4 addr show scope global" && cat; }; '
+            'settings() { test "$*" = "get global adb_wifi_enabled" && echo 1; }; '
             'getprop() { case "$1" in service.adb.tls.port) echo 42000 ;; '
-            'service.adb.tcp.port) echo invalid ;; *) echo unexpected >&2 ;; esac; }; '
+            '*) echo unexpected >&2 ;; esac; }; '
             + NETWORK_COMMAND
         )
         sample = (
@@ -78,6 +81,35 @@ class NetworkTests(unittest.TestCase):
         )
         self.assertEqual(result.stderr, "")
         self.assertEqual(result.stdout.splitlines(), [f"wlan0={LIVE_IP}", f"eth1={CONFIGURED_IP}", f"{TLS}=42000"])
+
+    @unittest.skipUnless(SHELL, "Requires a local POSIX shell")
+    def test_framework_getter_when_tls_property_hidden(self):
+        script = (
+            'ip() { :; }; settings() { echo "$enabled"; }; '
+            'getprop() { if [ "$1" = ro.build.version.sdk ]; then echo "$sdk"; fi; }; '
+            'sha256sum() { echo "$digest  /system/framework/framework.jar"; }; '
+            'service() { case "$*" in list) echo "8 adb: [$descriptor]" ;; '
+            ' "call adb 10") echo getter >&2; printf "%s\\n" "$parcel" ;; '
+            ' *) echo unexpected >&2 ;; esac; }; ' + NETWORK_COMMAND
+        )
+        valid = dict(enabled="1", sdk="34", digest=_FRAMEWORK_SHA256, descriptor="android.debug.IAdbManager",
+                     parcel="Result: Parcel(\t00000000 0000a410   '........')")
+        for changes, called, expected in (
+            ({}, True, 42000),
+            ({"enabled": "0"}, False, None), ({"sdk": "35"}, False, None),
+            ({"digest": "0" * 64}, False, None), ({"descriptor": "other"}, False, None),
+            ({"parcel": "Result: Parcel(00000001 0000a410)"}, True, None),
+            ({"parcel": "Result: Parcel(00000000 ffffffff)"}, True, None),
+            ({"parcel": "Result: Parcel(00000000 00000000)"}, True, None),
+            ({"parcel": "Result: Parcel(00000000 0000a410 00000000)"}, True, None),
+            ({"parcel": "Permission denied"}, True, None),
+        ):
+            with self.subTest(changes=changes):
+                result = subprocess.run([SHELL, "-c", script], env={**os.environ, **valid, **changes},
+                                        text=True, capture_output=True, timeout=5, check=True)
+                self.assertEqual(result.stderr.strip(), "getter" if called else "")
+                self.assertEqual(parse_network(result.stdout.splitlines())["port"], expected)
+                self.assertNotIn("Permission", result.stdout)
 
 
 class ConnectionDetailsTests(unittest.TestCase):
@@ -92,7 +124,7 @@ class ConnectionDetailsTests(unittest.TestCase):
             resolve_entity_id=Mock(return_value="media_player.tv_adb"),
             adb_active=True, data={"adb_entity_id": "media_player.tv_adb", "extras": {}},
         )
-        self.configured = {"tv_ip": (CONFIGURED_IP, CONFIG), "debug_port": (5555, CONFIG)}
+        self.configured = {"tv_ip": (CONFIGURED_IP, CONFIG), "debug_port": (None, None)}
 
     def read(self, *lines):
         self.coordinator.data["extras"]["network"] = parse_network(lines)
@@ -102,17 +134,20 @@ class ConnectionDetailsTests(unittest.TestCase):
         for ports, expected in (
             ([f"{TCP}=5556", f"{TLS}=42000"], (42000, "ADB Wi-Fi (TLS)")),
             ([f"{TLS}=42000", f"{TCP}=5556"], (42000, "ADB Wi-Fi (TLS)")),
-            ([f"{TLS}=0", f"{TCP}=5556"], (5556, "ADB TCP")),
-            ([f"{TCP}=5556"], (5556, "ADB TCP")),
-            ([f"{TLS}=-1", f"{TCP}=0"], (5555, CONFIG)),
-            ([], (5555, CONFIG)),
+            ([f"{TLS}=0", f"{TCP}=5556"], (None, None)),
+            ([f"{TCP}=5555"], (None, None)),
+            (["wirelessPortHex=0000a410", f"{TCP}=5555"], (42000, "ADB Wi-Fi (TLS)")),
+            (["wirelessPortHex=0000a410", f"{TLS}=42004"], (None, None)),
+            (["service.adb.pairing.port=42123"], (None, None)),
+            ([f"{TLS}=-1", f"{TCP}=0"], (None, None)),
+            ([], (None, None)),
         ):
             with self.subTest(ports=ports):
                 self.assertEqual(self.read(f"wlan0={LIVE_IP}", *ports), {
                     "tv_ip": (LIVE_IP, "TV"), "debug_port": expected,
                 })
         self.assertEqual(self.read(f"{TCP}=5556"), {
-            "tv_ip": (CONFIGURED_IP, CONFIG), "debug_port": (5556, "ADB TCP"),
+            "tv_ip": (CONFIGURED_IP, CONFIG), "debug_port": (None, None),
         })
 
     def test_ambiguous_addresses_require_a_match_or_fall_back_to_configuration(self):
@@ -131,7 +166,7 @@ class ConnectionDetailsTests(unittest.TestCase):
         self.assertIsNone(details["tv_ip"][0])
         self.assertIsNone(details["debug_port"][0])
         self.assertEqual(self.read(f"eth0={LIVE_IP}", f"{TCP}=5556"), {
-            "tv_ip": (LIVE_IP, "TV"), "debug_port": (5556, "ADB TCP"),
+            "tv_ip": (LIVE_IP, "TV"), "debug_port": (None, None),
         })
 
     def test_invalid_configuration_and_ipv6_normalization(self):
@@ -143,7 +178,7 @@ class ConnectionDetailsTests(unittest.TestCase):
                 self.assertIsNone(details["tv_ip"][0])
                 self.assertIsNone(details["debug_port"][0])
         self.source.data.update(host="2001:0db8::0010", port=65535)
-        self.assertEqual(self.read(), {"tv_ip": ("2001:db8::10", CONFIG), "debug_port": (65535, CONFIG)})
+        self.assertEqual(self.read(), {"tv_ip": ("2001:db8::10", CONFIG), "debug_port": (None, None)})
 
     def test_missing_binding_or_non_androidtv_entry_hides_both_values(self):
         self.coordinator.resolve_entity_id.return_value = None

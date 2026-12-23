@@ -1,10 +1,10 @@
-# TCL Picture Lab 0.3.1
+# TCL Picture Lab 0.4.0
 
 Integração experimental e independente para consultar e ajustar uma TV TCL pelo Home Assistant (HA). Usa a entidade da integração oficial [Android Debug Bridge](https://www.home-assistant.io/integrations/androidtv/) já configurada no HA. As consultas e os comandos são locais.
 
 ![Ícone do TCL Picture Lab](custom_components/tcl_picture_lab/brand/icon.png)
 
-> **Ao atualizar da série 0.2**, revise a autorização nas opções. A mesma permissão passa a incluir som, troca de HDMI, sincronização HDMI-CEC e atalhos de menu. Novas instalações começam em modo de leitura. O brilho automático em SDR tem um interruptor próprio.
+> **Ao atualizar da série 0.2**, revise a autorização nas opções. A mesma permissão passa a incluir som, troca de HDMI e sincronização HDMI-CEC. Novas instalações começam em modo de leitura. O brilho automático em SDR tem um interruptor próprio.
 
 ## Instalação e atualização
 
@@ -17,13 +17,15 @@ Use o **repositório personalizado** `https://github.com/caduosmarini/tcl-pictur
 
 1. Reinicie o HA quando solicitado. Em **Configurações > Dispositivos e serviços > Adicionar integração**, procure TCL Picture Lab.
 2. Selecione a entidade ADB da TV. Com a tela ligada, aguarde o primeiro ciclo e confira **Diagnóstico**, **Entrada ativa** e as leituras de imagem.
-3. Nas opções, mantenha o mapa de entradas em `{}` para detecção automática. Se tiver um sensor confiável de formato de vídeo, selecione-o. Habilite **Permitir ajustes e atalhos** somente se quiser enviar comandos à TV.
+3. Nas opções, mantenha o mapa de entradas em `{}` para detecção automática. Se tiver um sensor confiável de formato de vídeo, selecione-o. Habilite **Permitir ajustes** somente se quiser enviar comandos à TV.
 
 Para atualizar, baixe a nova versão no mesmo gerenciador e reinicie o HA quando solicitado. Para remover, exclua primeiro a entrada da integração em **Dispositivos e serviços** e depois o download. Perfis salvos podem permanecer no armazenamento local do HA. Na instalação manual, copie `custom_components/tcl_picture_lab` para `custom_components` da configuração do HA e reinicie.
 
 ## O que está disponível
 
-As entidades ficam agrupadas em um dispositivo TCL Picture Lab. A integração agenda leituras a cada 60 segundos. A disponibilidade depende da entrada, do firmware e dos dados que a TV confirma. Alguns ajustes abrem menus na tela e podem levar vários segundos. Aguarde o fim da operação antes de usar o controle remoto.
+As entidades ficam agrupadas em um dispositivo TCL Picture Lab. A integração agenda leituras a cada 60 segundos. A disponibilidade depende da entrada, do firmware e dos dados que a TV confirma.
+
+**A versão 0.4.0 elimina a navegação por menus.** O componente envia comandos locais e verifica o resultado na TV. Os sete botões que abriam janelas, inclusive o atalho de modo somente áudio, são retirados do dispositivo ao atualizar. Revise automações e cartões que usavam esses botões. Nenhum aplicativo adicional é necessário na TV.
 
 ### Imagem
 
@@ -37,7 +39,7 @@ As entidades ficam agrupadas em um dispositivo TCL Picture Lab. A integração a
 | Modo de imagem | Seletor experimental para HDMI identificada, com opções da família do modo atual. |
 | Nível de preto, matiz, saturação e temperatura de cor | Somente leitura. |
 
-O seletor de modo abre o painel TCL e confere o texto, o foco e a janela antes de navegar. Cada seta pode aplicar um modo intermediário. O componente relê o código na TV após cada passo. Se a opção estiver oculta, a ordem for desconhecida ou o painel mudar, a operação é interrompida.
+Na G08 com Android 14 e firmware `V8-T653T01-LF1V632`, o seletor de modo envia o ajuste pelo serviço de imagem da TCL. Exige uma HDMI confirmada e em primeiro plano no painel físico. A seleção direta foi verificada na família **Dolby Visão IQ (51)**, **Filme brilhante (46)** e **Filme escuro (47)**. Um sensor que informe um sinal incompatível bloqueia a seleção. O componente mantém os demais modos somente para consulta até que haja validação.
 
 O nível de preto é um ajuste separado da iluminação do painel. Nitidez, gama, escurecimento local, mapeamento de tons HDR, interpolação de movimento e VRR continuam sem controle direto.
 
@@ -46,17 +48,15 @@ O nível de preto é um ajuste separado da iluminação do painel. Nitidez, gama
 - **Fonte ativa** — Seis sensores binários identificam HDMI 1 a 4, TV ao vivo e aplicativos. Com a fonte e o modo confirmados, somente um fica ligado. Se a identificação falhar, todos ficam indisponíveis.
 - **Estado de cada porta** — Sensores separados mostram o que o Android informa sobre cada HDMI. Uma conexão pode estar em espera ou com estado indeterminado.
 - **Entrada HDMI** — O seletor solicita a troca para uma porta reconhecida e confere a entrada resultante. Um mapa personalizado precisa incluir o identificador físico da porta para permitir a troca.
-- **Sincronização HDMI-CEC** — Com CEC habilitado, dois interruptores permitem ligar a TV quando um equipamento inicia a reprodução e colocar os equipamentos em espera junto com a TV. Há indicadores de disponibilidade, ativação, controle de volume, áudio do sistema e conexão ARC/eARC. Para ativar ou desativar o CEC geral, use o botão **Abrir ajustes HDMI-CEC** e conclua a operação na TV.
+- **Sincronização HDMI-CEC** — Com CEC habilitado, dois interruptores permitem ligar a TV quando um equipamento inicia a reprodução e colocar os equipamentos em espera junto com a TV. Há indicadores de disponibilidade, ativação, controle de volume, áudio do sistema e conexão ARC/eARC. A ativação geral do CEC continua a cargo da TV.
 
-### Áudio e atalhos
+### Áudio
 
-O seletor **Saída de áudio** alterna entre **Alto-falantes da TV** e **ARC/eARC** pelos menus da TCL. O sensor **Saída de áudio ativa** verifica a rota de mídia do Android. Uma conexão eARC pode existir sem que o áudio esteja saindo por ela. Se o Android indicar Bluetooth, várias rotas ou uma saída desconhecida, o seletor fica indisponível.
+O seletor **Saída de áudio** alterna entre **Alto-falantes da TV** e **ARC/eARC**. O sensor **Saída de áudio ativa** verifica a rota de mídia do Android. Uma conexão eARC pode existir sem que o áudio esteja saindo por ela. Se o Android indicar Bluetooth, várias rotas ou uma saída desconhecida, o seletor fica indisponível.
 
-Durante a troca de saída ou de modo de imagem, o painel da TV aparece temporariamente. Deixe o controle remoto em repouso. O componente evita iniciar com um menu já em foco e tenta fechar apenas as janelas identificadas na operação, inclusive em caso de erro. Se a janela mudar ou o ADB cair, confira a tela. Os botões **Abrir** deixam o painel aberto para uso manual.
+Na mesma versão da G08, a seleção direta altera somente a preferência TCL `tcl_device_out_type` entre saída interna (2) e ARC/eARC (16). A preferência e a saída efetiva de mídia precisam coincidir antes e depois da troca. O modo automático, uma rota ambígua ou um firmware sem validação impedem a mudança. Uma troca pode interromper brevemente o som. Se a confirmação falhar, confira a saída ativa antes de tentar de novo.
 
-**Abrir equalizador** e **Abrir outros ajustes de som** são atalhos experimentais. O ajuste das bandas é manual. Na unidade testada, a abertura do equalizador com ARC/eARC ativo não foi confirmada. O botão só fica disponível na saída interna, e o modo de som pode restringir o acesso. Os sensores de diagnóstico de EQ0 a EQ6, modo de som, balanço, modo noturno, Dolby Atmos e atraso da saída digital vêm desabilitados por padrão. Os números são códigos brutos do Android, sem conversão para dB, milissegundos ou perfis.
-
-Há botões para abrir os ajustes de imagem, som e legendas. **Solicitar modo somente áudio** envia um pedido ao serviço TCL quando ele está disponível. A aceitação do pedido não garante que a tela apagou ou que o áudio continuou. Confirme o efeito no aparelho.
+Os sensores de diagnóstico de EQ0 a EQ6, modo de som, balanço, modo noturno, Dolby Atmos e atraso da saída digital vêm desabilitados por padrão. Os números são códigos brutos do Android, sem conversão para dB, milissegundos ou perfis.
 
 ### Luz ambiente e repouso
 
@@ -96,11 +96,15 @@ A partir da versão 0.3.1, a presença de uma tela virtual não impede o reconhe
 O dispositivo inclui dois sensores na seção **Diagnóstico**, inclusive no modo de leitura. O atributo `origem` distingue dados obtidos na TV dos valores cadastrados no Home Assistant.
 
 - **IP da TV** mostra o IPv4 observado no Wi-Fi ou na rede cabeada. Se houver vários endereços, usa o que coincide com o cadastro ADB. Sem um endereço inequívoco, recorre ao IP configurado, se houver.
-- **Porta de depuração Wi-Fi** prioriza a porta de conexão [ADB Wi-Fi com TLS](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/docs/dev/adb_wifi.md) e depois a porta [ADB TCP](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/daemon/main.cpp) informada pelo Android. Na ausência dessas leituras, mostra a porta de destino cadastrada no Android Debug Bridge. As portas de pareamento e de um servidor ADB intermediário ficam fora dessa leitura.
+- **Porta de depuração Wi-Fi** mostra exclusivamente a porta de conexão [ADB Wi-Fi com TLS](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/docs/dev/adb_wifi.md). Quando o Android oculta a propriedade da porta, o componente consulta o mesmo serviço usado pela [tela de depuração sem fio do Android TV](https://android.googlesource.com/platform/packages/apps/TvSettings/+/refs/tags/android-14.0.0_r1/Settings/src/com/android/tv/settings/system/development/WirelessDebuggingFragment.java#358), somente na versão verificada do sistema. A porta pode mudar após reiniciar a TV. Quando a TV responde sem confirmar uma porta TLS ativa, o sensor fica indisponível. Ele descarta a porta de pareamento, a porta TCP clássica (geralmente 5555) e a porta cadastrada no Home Assistant.
 
-Os valores de cadastro podem aparecer durante o repouso, sem indicar que a TV está acessível. A integração não ativa a depuração, não altera a rede e não refaz o pareamento. O IP e a porta ficam visíveis no HA e podem constar no histórico local. Oculte esses dados ao compartilhar capturas ou diagnósticos.
+Se a entidade ADB estiver indisponível ou em repouso, a integração pode usar um anúncio de `_adb-tls-connect._tcp.local.` recebido pelo Zeroconf do HA e associado ao IPv4 exato do cadastro. A origem **Anúncio Wi-Fi (mDNS)** indica um dado de rede que pode persistir até expirar. Sem anúncio inequívoco, a porta fica indisponível. Esta leitura é apenas informativa e nunca muda o destino da conexão nem autoriza comandos.
+
+O IP de cadastro pode aparecer durante o repouso, sem indicar que a TV está acessível. A integração não ativa a depuração, não altera a rede e não refaz o pareamento. O IP e a porta ficam visíveis no HA e podem constar no histórico local. Oculte esses dados ao compartilhar capturas ou diagnósticos.
 
 Consulte `adb_entity_id`, `adb_entity_state` e `confirmed_readings` no diagnóstico. O vínculo acompanha a identidade registrada da entidade ADB, inclusive após uma renomeação. Se a configuração ADB for substituída, refaça o vínculo.
+
+Em **Diagnóstico**, `metodos_selecao` lista os seletores com comando direto disponível. O atributo `motivos_indisponibilidade` explica os bloqueios da saída de áudio, do modo de imagem, do perfil da entrada e do brilho automático. Por exemplo, o brilho automático exige SDR e fica indisponível em Dolby Vision. O seletor de perfil só oferece perfis já salvos para a combinação de entrada, formato e modo em uso.
 
 | Estado | O que conferir |
 |---|---|
@@ -119,7 +123,9 @@ A conferência do contexto e a escrita são operações separadas. Uma troca de 
 
 ### O que foi testado
 
-Em uma TCL G08 com Android 14 e firmware V632, foram confirmadas as dez leituras de imagem, uma alteração reversível de iluminação do painel e a configuração do repouso pelo HA. Nos testes por ADB, o código alternou entre ARC/eARC e os alto-falantes internos e entre HDMI 2 e HDMI 3, com retorno aos estados iniciais. Também foi verificado o fechamento do painel de áudio. A sequência **Dolby Visão IQ (51) → Filme brilhante (46) → Filme escuro (47)** e a restauração do modo 51 foram verificadas manualmente por ADB. Essas observações se limitam à unidade testada. O sensor de luz apresentou saturação, o que impediu validar o ajuste automático. Os demais comandos permanecem experimentais.
+Em uma TCL G08 com Android 14 e firmware V632, foram confirmadas as dez leituras de imagem, uma alteração reversível de iluminação do painel, a seleção da entrada HDMI e a configuração do repouso. As trocas diretas **ARC/eARC → alto-falantes → ARC/eARC**, **51 → 46 → 51** e **51 → 47 → 51** foram verificadas por ADB sem abrir os ajustes. A porta TLS foi lida novamente após um ciclo de energia. Esses resultados se limitam à unidade testada.
+
+O sensor de luz informou tanto amostras válidas quanto saturação em ocasiões diferentes. As leituras nativas de formato de sinal foram inconclusivas, por isso o componente ainda exige um sensor externo para confirmar o formato. O brilho automático e a descoberta por mDNS foram testados em simulação.
 
 A suíte local simula respostas da TV e do HA. Na raiz do projeto, execute com Python disponível no computador.
 
@@ -137,7 +143,8 @@ Ao validar outra TV, confirme as leituras antes de autorizar comandos. Teste uma
 - [Implementação de referência e assinatura do JAR](https://github.com/JJGantt/google-tv/blob/main/bin/tv)
 - [Projeto de referência adicional de controle de iluminação pelo HA](https://github.com/Linkestis/tcl-google-tv-backlight-ha)
 - [Identificação de entrada HDMI ativa e aliases CEC na família G08](https://github.com/Linkestis/tcl-google-tv-adb-hdmi-ha)
-- [Exemplo de Audio Only em outros modelos TCL](https://github.com/egyjs/afnon-android-tv-launcher/blob/main/app/src/main/java/tv/afnon/home/ScreenOffActivity.java)
+- [AudioSwitch — preferências de saída documentadas em outra TCL](https://github.com/needz/AudioSwitch/blob/main/app/src/main/java/local/audioswitch/Policy.java)
+- [TeleQontrol — assinatura do ajuste de modo de imagem em Android 14](https://github.com/toeck98/TeleQontrol/blob/main/custom_components/teleqontrol/api/profiles/mt9653_a14.py)
 - [Guia TCL de ajustes de imagem e som](https://tcl.helpjuice.com/tcl-google-tv-settings-and-user-manual-guide?kb_language=en_US)
 - [Integração NXTFRAME existente e específica de outro firmware/modelo](https://github.com/pwca101/tcl_homeassistant)
 

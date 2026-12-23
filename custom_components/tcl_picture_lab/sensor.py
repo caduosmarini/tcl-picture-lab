@@ -4,12 +4,79 @@ from homeassistant.components.sensor import SensorEntity
 from homeassistant.const import EntityCategory
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from . import audio
 from .connection import connection_details
 from .const import LABELS
 from .extra_entities import sensors
 from .protocol import SETTINGS
 
-_EXPERIMENTAL = ("picture_mode", "blue_light_filter", "auto_light", "audio_route", "audio_only")
+_EXPERIMENTAL = ("picture_mode", "blue_light_filter", "auto_light", "audio_route")
+
+
+def _unavailable_reasons(coordinator, preset_names):
+    """Explain the current entity gates without exposing raw data or taking action."""
+    data = coordinator.data
+    observation = coordinator.observation
+    extras = data.get("extras", {})
+    common = None
+    if not coordinator.writes_enabled:
+        common = "Ajustes desativados nas opções da integração."
+    elif data.get("screen_confirmed_on") is False:
+        common = "A TV não confirmou que a tela está ligada."
+    elif not coordinator.adb_active:
+        common = "Entidade ADB indisponível."
+    elif data.get("fingerprint") != coordinator.controller.profile.jar_sha256:
+        common = "Firmware da TV sem confirmação."
+    elif not observation or "picture_mode" not in data["values"]:
+        common = "Modo de imagem sem confirmação."
+    elif data.get("adb_entity_id") != coordinator.resolve_entity_id():
+        common = "Vínculo ADB alterado. Aguarde uma nova leitura."
+
+    picture = common
+    if not picture and not observation.current_identified:
+        picture = "Entrada ou aplicativo atual sem identificação."
+
+    reasons = {}
+    if not (preset_names and coordinator.direct_available):
+        if picture:
+            reason = picture
+        elif not observation.video_context.known:
+            reason = "Formato do sinal de vídeo sem confirmação."
+        else:
+            reason = "Nenhum perfil salvo para a combinação atual de entrada, sinal e modo."
+        reasons["Perfil da entrada atual"] = reason
+
+    if not coordinator.extra_available("auto_light"):
+        blockers = []
+        if picture:
+            blockers.append(picture)
+        else:
+            if observation.input.signal != "sdr":
+                blockers.append("É preciso confirmar um sinal SDR.")
+            if "backlight" not in data["values"]:
+                blockers.append("Iluminação do painel sem leitura.")
+            status = extras.get("light_status")
+            if status != "ok":
+                blockers.append({
+                    "saturated": "Sensor de luz saturado.",
+                    "stale": "Leitura de luz desatualizada.",
+                }.get(status, "Sensor de luz indisponível."))
+        reasons["Brilho automático por luz ambiente (SDR)"] = " ".join(blockers)
+
+    no_method = "Sem comando direto validado para esta versão de software ou modo da TV."
+    if not coordinator.extra_available("audio_route"):
+        reasons["Saída de áudio"] = common or (
+            no_method if extras.get("audio_route") in (audio.TV, audio.ARC)
+            else "A TV não confirmou uma saída única nos alto-falantes ou em ARC/eARC."
+        )
+    if not coordinator.extra_available("picture_mode"):
+        reasons["Modo de imagem (experimental)"] = picture or (
+            "O modo de imagem exige uma entrada HDMI confirmada."
+            if observation.input.source not in ("HDMI1", "HDMI2", "HDMI3", "HDMI4")
+            else no_method if not coordinator.selection_method("picture_mode")
+            else "O modo atual não tem opções de troca reconhecidas."
+        )
+    return reasons
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -99,6 +166,7 @@ class PictureStatus(CoordinatorEntity, SensorEntity):
     @property
     def extra_state_attributes(self):
         observation = self.coordinator.observation
+        preset_names = list(self.coordinator.preset_names)
         return {
             "adb_entity_id": self.coordinator.data["adb_entity_id"],
             "adb_entity_state": self.coordinator.data["adb_entity_state"],
@@ -120,7 +188,13 @@ class PictureStatus(CoordinatorEntity, SensorEntity):
                 "black_level", "hue", "saturation", "sharpness", "color_temperature",
                 "hdr", "local_dimming", "motion", "native_adaptive_brightness",
             ],
-            "matching_presets": list(self.coordinator.preset_names),
+            "matching_presets": preset_names,
+            "metodos_selecao": {
+                name: self.coordinator.selection_method(key)
+                for name, key in (("Saída de áudio", "audio_route"), ("Modo de imagem", "picture_mode"))
+                if self.coordinator.extra_available(key)
+            },
+            "motivos_indisponibilidade": _unavailable_reasons(self.coordinator, preset_names),
             "saved_preset_contexts": [{"name": item["name"], **item["context"]} for item in self.coordinator.presets.to_data()["presets"]],
             "last_preset_result": self.coordinator.last_preset_result,
         }

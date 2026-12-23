@@ -1,6 +1,9 @@
 {
   "domain": "tcl_picture_lab",
   "name": "TCL Picture Lab",
+  "after_dependencies": [
+    "zeroconf"
+  ],
   "categories": [
     "media_entertainment.tv_streaming"
   ],
@@ -19,5 +22,5 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/caduosmarini/tcl-picture-lab/issues",
   "requirements": [],
-  "version": "0.3.1"
+  "version": "0.4.0"
 }

@@ -139,7 +139,9 @@ class ADBRecoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(call.kwargs["blocking"] and call.kwargs["return_response"])
             command = data["command"]
             if command == EXTRA_COMMAND:
-                self.assertNotRegex(command, r"\b(input (tap|keyevent)|am start|put|delete|service call)\b")
+                self.assertEqual(command.count("service call adb 10 |"), 1)
+                self.assertNotRegex(command.replace("service call adb 10 |", ""),
+                                    r"\b(input (tap|keyevent)|am start|put|delete|service call)\b")
                 continue
             if command in (POWER_COMMAND, HDMI_COMMAND, INPUT_PROPERTY):
                 continue
@@ -159,10 +161,28 @@ class ADBRecoveryTests(unittest.IsolatedAsyncioTestCase):
         current = hass.states[entity_id] = SimpleNamespace(state=value)
         await callback(SimpleNamespace(data={"entity_id": entity_id, "old_state": previous, "new_state": current}))
 
+    async def test_offline_announcement_never_activates_controls_or_survives_a_host_change(self):
+        with patch("custom_components.tcl_picture_lab.connection.async_discover_wifi_port",
+                   new_callable=AsyncMock, return_value=42315) as discover:
+            await self.change_state("unavailable")
+            discover.assert_awaited_once_with(self.hass, "192.0.2.21")
+            sensor = self.connection["debug_port"]
+            self.assertEqual(sensor.native_value, 42315)
+            self.assertIn("mDNS", sensor.extra_state_attributes["origem"])
+            self.assertFalse(self.entry.runtime_data.adb_active)
+            self.assertEqual(self.status.native_value, "adb_unavailable")
+            self.assertFalse(self.status.extra_state_attributes["confirmed_readings"])
+            self.assertNotIn("192.0.2.21", str(self.status.extra_state_attributes))
+            self.hass.config_entries.async_get_entry("adb_entry").data["host"] = "192.0.2.22"
+            self.assertFalse(sensor.available)
+            discover.return_value = None
+            await self.entry.runtime_data.async_request_refresh()
+            self.assertFalse(sensor.available)
+
     async def test_virtual_display_does_not_block_our_panel_and_reports_network(self):
         self.assertEqual(self.connection["tv_ip"].native_value, "192.0.2.21")
-        self.assertEqual(self.connection["debug_port"].native_value, 5555)
-        self.assertIn("Home Assistant", self.connection["debug_port"].extra_state_attributes["origem"])
+        self.assertFalse(self.connection["debug_port"].available)
+        self.assertIsNone(self.connection["debug_port"].native_value)
         self.responses[POWER_COMMAND] = SCREEN_ON.replace("size=1", "size=2").replace(
             "Display Power Controllers:",
             "Display 7:\nmDisplayId=7\nmIsEnabled=true\nbase=7 VIRTUAL\nDisplay Power Controllers:",
@@ -180,7 +200,8 @@ class ADBRecoveryTests(unittest.IsolatedAsyncioTestCase):
         await self.entry.runtime_data.async_request_refresh()
         self.assertEqual(self.status.native_value, "adb_off")
         self.assertFalse(self.readings["backlight"].available)
-        self.assertEqual(self.connection["debug_port"].native_value, 5555)
+        self.assertFalse(self.connection["debug_port"].available)
+        self.assertIsNone(self.connection["debug_port"].native_value)
         self.tv.commands.clear()
         await self.change_state("playing")
         self.assertEqual(self.status.native_value, "panel_not_confirmed")

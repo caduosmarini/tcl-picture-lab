@@ -170,7 +170,7 @@ class PictureController:
         result["jar_sha256"] = self._parse_jar_hash(jar_response)
         return result
 
-    async def verify_firmware(self) -> None:
+    async def verify_firmware(self) -> str:
         info = await self.firmware_info()
         if (info["jar_sha256"] != self.profile.jar_sha256
                 or info["device"] != self.profile.device
@@ -181,6 +181,7 @@ class PictureController:
                 f"device {info['device']}, Android {info['android_version']}, "
                 f"JAR SHA-256 {info['jar_sha256']}"
             )
+        return info["firmware"]
 
     def _setting(self, name: str) -> Setting:
         try:
@@ -214,12 +215,17 @@ class PictureController:
 
     async def read_all(self) -> dict[str, int]:
         """Collect supported scalar results, checking firmware once per batch."""
+        _, values = await self.read_snapshot()
+        return values
+
+    async def read_snapshot(self) -> tuple[str, dict[str, int]]:
+        """Keep the validated software revision with the readings it authorizes."""
         async with self._lock:
             # Verify in Python before sending any firmware-specific Binder code.
-            await self.verify_firmware()
+            firmware = await self.verify_firmware()
             settings = self.profile.settings
             if not settings:
-                return {}
+                return firmware, {}
             reads = list(settings.values())
             mode_spec = settings.get("picture_mode")
             if mode_spec:
@@ -238,7 +244,7 @@ class PictureController:
                 final_mode = self._parse_reading(mode_spec, responses[-1])
                 if values.get("picture_mode") != initial_mode or final_mode != initial_mode:
                     raise DisplayError("Picture mode changed during snapshot")
-            return values
+            return firmware, values
 
     def validate_setting(self, setting: str, value: int) -> None:
         spec = self._setting(setting)

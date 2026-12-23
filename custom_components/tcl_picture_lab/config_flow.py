@@ -6,7 +6,10 @@ from homeassistant import config_entries
 from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er, selector
 
-from .const import CONF_ADB_ENTITY, CONF_ADB_ENTRY_ID, CONF_ADB_UNIQUE_ID, CONF_ENABLE_WRITES, CONF_INPUT_MAP, CONF_SIGNAL_SENSOR, DOMAIN
+from .const import (
+    CONF_ADB_ENTITY, CONF_ADB_ENTRY_ID, CONF_ADB_UNIQUE_ID,
+    CONF_ENABLE_WRITES, CONF_INPUT_MAP, CONF_SIGNAL_SENSOR, DOMAIN,
+)
 from .source_probe import parse_input_map
 
 

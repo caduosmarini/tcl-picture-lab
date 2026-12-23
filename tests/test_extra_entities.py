@@ -14,7 +14,6 @@ class ExtraEntityTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         modules = {
             "homeassistant.components.binary_sensor": SimpleNamespace(BinarySensorEntity=object),
-            "homeassistant.components.button": SimpleNamespace(ButtonEntity=object),
             "homeassistant.components.sensor": SimpleNamespace(
                 SensorEntity=object,
                 SensorDeviceClass=SimpleNamespace(ILLUMINANCE="illuminance"),
@@ -60,7 +59,7 @@ class ExtraEntityTests(unittest.IsolatedAsyncioTestCase):
         await platform.async_setup_entry(None, entry, entities.extend)
         return entities
 
-    async def test_platform_setup_preserves_sources_and_gates_buttons_and_controls(self):
+    async def test_platform_setup_preserves_sources_and_gates_controls(self):
         for writable in (False, True):
             self.coordinator.writes_enabled = writable
             binary = await self.setup_platform("binary_sensor")
@@ -68,8 +67,7 @@ class ExtraEntityTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("earc", [getattr(e, "key", None) for e in binary])
             sensors = await self.setup_platform("sensor")
             self.assertIn("audio_route", [getattr(e, "key", None) for e in sensors])
-            for platform, required in (("switch", "auto_light"), ("select", "audio_route"),
-                                       ("button", "picture_menu")):
+            for platform, required in (("switch", "auto_light"), ("select", "audio_route")):
                 entities = await self.setup_platform(platform)
                 if writable:
                     self.assertIn(required, [getattr(e, "key", None) for e in entities])
@@ -81,6 +79,7 @@ class ExtraEntityTests(unittest.IsolatedAsyncioTestCase):
         from custom_components.tcl_picture_lab.protocol import REFERENCE_PROFILE
 
         self.coordinator.observation = None
+        self.coordinator.extra_available.return_value = False
         self.coordinator.controller = SimpleNamespace(profile=REFERENCE_PROFILE)
         self.coordinator.presets = SimpleNamespace(to_data=lambda: {"presets": []})
         self.coordinator.preset_names = ()
@@ -94,6 +93,7 @@ class ExtraEntityTests(unittest.IsolatedAsyncioTestCase):
         entities = await self.setup_platform("sensor")
         status = next(e for e in entities if e._attr_unique_id == "test_diagnosis")
         attrs = status.extra_state_attributes
+        self.assertEqual(attrs["metodos_selecao"], {})
         self.assertEqual(attrs["extra_error"], "partial_readings")
         self.assertEqual(attrs["light_status"], "ok")
         self.assertNotIn("hidden-sentinel", str(attrs))

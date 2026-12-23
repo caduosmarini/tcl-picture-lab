@@ -6,7 +6,7 @@ import unittest
 from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from custom_components.tcl_picture_lab import audio, hdmi, shortcuts
+from custom_components.tcl_picture_lab import audio, direct_audio, direct_picture, hdmi
 from custom_components.tcl_picture_lab.context import VideoContext
 from custom_components.tcl_picture_lab.features import EXTRA_COMMAND
 from custom_components.tcl_picture_lab.protocol import PictureController
@@ -46,6 +46,7 @@ TvInputHardwareInfo {id=15, type=9, hdmi_port=1}
 com.tcl.tvinput/.TvPassThroughService/HW15: com.tcl.tvinput/.TvPassThroughService/HW15; state: 0
 TCL_AUDIO
   Devices: speaker(2)
+tcl_device_out_type=2
 tcl_sys_audio_balance=-2
 tcl_sys_audio_sound_mode=5
 TCL_LIGHT
@@ -112,7 +113,7 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.extra_output = EXTRA_OUTPUT
         self.commands = []
         self.hass = SimpleNamespace(states={"media_player.test_adb": SimpleNamespace(state="idle")}, storage={})
-        self.entry = SimpleNamespace(entry_id="test")
+        self.entry = SimpleNamespace(entry_id="test", options={})
         self.entity_id = "media_player.test_adb"
 
         async def shell(command):
@@ -173,21 +174,19 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.setter_calls(), [])
 
     async def test_media_inactive_during_operation_requires_fresh_screen_evidence(self):
-        from custom_components.tcl_picture_lab import shortcuts
-
         async def media_idle():
             self.hass.states[self.entity_id].state = "off"
             return self.screen_on
 
         with (patch.object(self.probe, "screen_on", side_effect=media_idle),
-              patch.object(shortcuts, "open_menu", new_callable=AsyncMock) as menu):
-            await self.coordinator.async_run_extra("sound_menu")
+              patch.object(hdmi, "select_hdmi", new_callable=AsyncMock) as select):
+            await self.coordinator.async_run_extra("hdmi", "HDMI1")
             self.assertTrue(self.coordinator.data["screen_confirmed_on"])
             self.screen_on = False
             with self.assertRaises(HAError):
-                await self.coordinator.async_run_extra("sound_menu")
+                await self.coordinator.async_run_extra("hdmi", "HDMI1")
             self.assertFalse(self.coordinator.adb_active)
-            menu.assert_awaited_once()
+            select.assert_awaited_once()
 
     async def test_failed_optional_read_is_isolated_clears_old_values_and_recovers(self):
         original = self.coordinator.data["values"].copy()
@@ -220,7 +219,7 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.coordinator.data["extras"]["arc"])
         self.assertIsNone(self.coordinator.data["extras"]["audio_route"])
         self.assertFalse(self.coordinator.extra_available("audio_route"))
-        with patch.object(audio, "select_output", new_callable=AsyncMock) as select:
+        with patch.object(direct_audio, "select_output", new_callable=AsyncMock) as select:
             with self.assertRaises(HAError):
                 await self.coordinator.async_run_extra("audio_route", audio.ARC)
             select.assert_not_awaited()
@@ -228,24 +227,63 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
     async def test_audio_selection_checks_power_and_refreshes_confirmed_route(self):
         self.commands.clear()
 
-        async def change_route(shell, target):
+        async def change_route(shell, target, guard):
+            self.assertTrue(await guard())
             self.assertTrue(self.coordinator.operation_lock.locked())
             self.assertIs(shell, self.controller.shell)
             self.assertIn(POWER_COMMAND, self.commands)
             self.assertEqual(target, audio.ARC)
-            self.extra_output = EXTRA_OUTPUT.replace("Devices: speaker(2)", "Devices: hdmi_earc(40001)")
+            self.extra_output = EXTRA_OUTPUT.replace("Devices: speaker(2)", "Devices: hdmi_earc(40001)").replace(
+                "tcl_device_out_type=2", "tcl_device_out_type=16")
             return target
 
-        with patch.object(audio, "select_output", side_effect=change_route) as select:
+        with patch.object(direct_audio, "select_output", side_effect=change_route) as select:
             await self.coordinator.async_run_extra("audio_route", audio.ARC)
             select.assert_awaited_once()
         self.assertEqual(self.coordinator.data["extras"]["audio_route"], audio.ARC)
         self.assertFalse(self.coordinator.operation_lock.locked())
         self.assertEqual(self.setter_calls(), [])
 
+    async def test_direct_selection_preferred_and_never_falls_back_on_failure(self):
+        for key, direct, attr, target in (
+            ("audio_route", direct_audio, "select_output", audio.ARC),
+            ("picture_mode", direct_picture, "set_mode", 1),
+        ):
+            with (self.subTest(key=key), patch.object(direct, "supported", return_value=True),
+                  patch.object(direct, attr, new_callable=AsyncMock) as send):
+                self.assertEqual(self.coordinator.selection_method(key), "direct")
+                await self.coordinator.async_run_extra(key, target)
+                send.assert_awaited_once()
+                send.side_effect = TransportError("Timeout")
+                with self.assertRaises(HAError):
+                    await self.coordinator.async_run_extra(key, target)
+                self.assertEqual(send.await_count, 2)
+                self.assertFalse(any("input keyevent" in c or "am start" in c for c in self.commands))
+
+    async def test_no_automatic_menu_by_default_or_after_unverified_change(self):
+        self.entry.options.clear()
+        self.coordinator = self.coordinator_class(
+            self.hass, self.controller, True, lambda: self.entity_id, self.entry, self.probe,
+        )
+        self.tv.firmware = "other"
+        await self.refresh()
+        for key, target in (("audio_route", audio.ARC), ("picture_mode", 1)):
+            with self.subTest(key=key):
+                self.assertFalse(self.coordinator.extra_available(key))
+                with self.assertRaises(HAError):
+                    await self.coordinator.async_run_extra(key, target)
+        self.assertFalse(self.coordinator.extra_available("sound_menu"))
+        self.assertTrue(self.coordinator.direct_available)
+        self.tv.firmware = "V8-T653T01-LF1V632"
+        await self.refresh()
+        self.tv.firmware = "changed"
+        with self.assertRaisesRegex(HAError, "firmware"):
+            await self.coordinator.async_run_extra("audio_route", audio.ARC)
+        self.assertFalse(any("am start" in command for command in self.commands))
+
     async def test_audio_selection_denied_on_stale_permissions_binding_power_or_firmware(self):
         for cause in ("disabled", "unlinked", "unavailable", "asleep", "firmware"):
-            with self.subTest(cause=cause), patch.object(audio, "select_output", new_callable=AsyncMock) as select:
+            with self.subTest(cause=cause), patch.object(direct_audio, "select_output", new_callable=AsyncMock) as select:
                 self.commands.clear()
                 if cause == "disabled":
                     self.coordinator.writes_enabled = False
@@ -270,19 +308,13 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
                 await self.refresh()
         self.assertEqual(self.setter_calls(), [])
 
-    async def test_shortcut_dispatch_separates_equalizer_from_menu_requests(self):
-        with (
-            patch.object(shortcuts, "open_menu", new_callable=AsyncMock) as menu,
-            patch.object(audio, "open_equalizer", new_callable=AsyncMock) as equalizer,
-        ):
-            await self.coordinator.async_run_extra("sound_menu")
-            menu.assert_awaited_once_with(self.controller.shell, "sound_menu")
-            equalizer.assert_not_awaited()
-            await self.coordinator.async_run_extra("equalizer_menu")
-            equalizer.assert_awaited_once_with(self.controller.shell)
-            with self.assertRaises(HAError):
-                await self.coordinator.async_run_extra("unknown_menu")
-            menu.assert_awaited_once()
+    async def test_removed_navigation_never_reaches_adb(self):
+        self.commands.clear()
+        for name in ("sound_menu", "picture_menu", "caption_menu", "equalizer_menu",
+                     "advanced_sound_menu", "cec_menu", "audio_only", "unknown_menu"):
+            with self.subTest(name=name), self.assertRaises(HAError):
+                await self.coordinator.async_run_extra(name)
+        self.assertEqual(self.commands, [])
 
     async def test_hdmi_and_cec_dispatch_require_readable_ports_and_enabled_cec(self):
         with (

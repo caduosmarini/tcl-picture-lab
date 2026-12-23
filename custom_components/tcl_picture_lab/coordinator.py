@@ -9,9 +9,10 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from . import audio, hdmi, picture_extras, shortcuts
+from . import audio, direct_audio, direct_picture, hdmi, picture_extras
 from .ambient import AmbientBacklight
-from .const import DOMAIN
+from .connection import add_offline_diagnostics
+from .const import CONF_ADB_ENTRY_ID, DOMAIN
 from .context import ContextError, Preset, PresetController
 from .features import EXTRA_COMMAND, parse_extras
 from .preset_store import PresetCollection
@@ -21,10 +22,6 @@ from .source_probe import PictureObservation
 from .transport import TransportError
 
 LOGGER = logging.getLogger(__name__)
-_MENUS = {
-    "sound_menu", "picture_menu", "cec_menu", "caption_menu", "audio_only",
-    "equalizer_menu", "advanced_sound_menu",
-}
 _CEC = {"wake_on_play", "standby_on_sleep"}
 _EXTRA_ERRORS = (DisplayError, TransportError, ContextError, ValueError)
 
@@ -34,6 +31,7 @@ class PictureCoordinator(DataUpdateCoordinator):
         super().__init__(hass, LOGGER, name=DOMAIN, update_interval=timedelta(seconds=60), config_entry=entry)
         self.controller = controller
         self.writes_enabled = writes_enabled
+        self.adb_entry_id = getattr(entry, "data", {}).get(CONF_ADB_ENTRY_ID)
         self.resolve_entity_id = resolve_entity_id
         self.probe = source_probe
         self.device_info = DeviceInfo(
@@ -133,6 +131,7 @@ class PictureCoordinator(DataUpdateCoordinator):
         state = self.hass.states.get(entity_id) if entity_id else None
         result = {
             "status": "adb_unavailable", "values": {}, "fingerprint": None, "observation": None,
+            "firmware": None,
             "adb_entity_id": entity_id, "adb_entity_state": state.state if state else None,
             "screen_confirmed_on": None,
             "sleep_timer": None,
@@ -150,7 +149,7 @@ class PictureCoordinator(DataUpdateCoordinator):
             result["fingerprint"] = await self.controller.identify()
             source_before = await self.probe.observe_source()
             result["observation"] = PictureObservation(source_before, None)
-            values = await self.controller.read_all()
+            firmware, values = await self.controller.read_snapshot()
             source_after = await self.probe.observe_source()
             if source_before != source_after:
                 raise ContextError("A entrada ou o sinal mudou durante a leitura dos ajustes.")
@@ -173,6 +172,7 @@ class PictureCoordinator(DataUpdateCoordinator):
             if not await self._check_power(result, current):
                 return result
             result["observation"] = PictureObservation(source_after, values.get("picture_mode"))
+            result["firmware"] = firmware
             result["values"] = values
             result["sleep_timer"] = timer
             result["extras"] = extras
@@ -188,6 +188,7 @@ class PictureCoordinator(DataUpdateCoordinator):
     async def _async_update_data(self):
         async with self.operation_lock:
             snapshot = await self._read_all()
+            await add_offline_diagnostics(self, self.adb_entry_id, snapshot)
             if self.auto_light and snapshot["status"] == "panel_not_confirmed":
                 self.auto_light = False
                 snapshot["extra_error"] = "auto_light_stopped"
@@ -212,6 +213,16 @@ class PictureCoordinator(DataUpdateCoordinator):
                     snapshot["extra_error"] = "auto_light_stopped"
             return snapshot
 
+    def selection_method(self, key):
+        """Choose before starting. A failed direct write must never open a menu."""
+        if key not in ("audio_route", "picture_mode") or not self.data:
+            return None
+        firmware = self.data.get("firmware")
+        if (key == "audio_route" and direct_audio.supported(firmware, self.data["extras"])
+                or key == "picture_mode" and direct_picture.supported(firmware, self.observation)):
+            return "direct"
+        return None
+
     def extra_available(self, key):
         """Gate controls on verified readings for this specific ADB binding."""
         if key == "auto_light" and self.auto_light:
@@ -223,16 +234,14 @@ class PictureCoordinator(DataUpdateCoordinator):
             return False
         extras = self.data["extras"]
         values = self.data["values"]
+        if key in ("audio_route", "picture_mode") and not self.selection_method(key):
+            return False
         if key == "audio_route":
             return extras.get(key) in (audio.TV, audio.ARC)
         if key == "hdmi":
             return bool(extras.get("selectable_ports"))
         if key in _CEC:
             return extras.get("cec_enabled") is True and type(extras.get(key)) is bool
-        if key == "equalizer_menu":
-            return extras.get("audio_route") == audio.TV
-        if key in _MENUS:
-            return True
         if not self.observation.current_identified:
             return False
         if key == "picture_mode":
@@ -258,7 +267,9 @@ class PictureCoordinator(DataUpdateCoordinator):
             shell = self.controller.shell
             expected = self.observation
             try:
-                await self.controller.verify_firmware()
+                firmware = await self.controller.verify_firmware()
+                if firmware != self.data.get("firmware"):
+                    raise ContextError("O firmware mudou desde a leitura. Confira os controles disponíveis.")
                 if not await self._confirm_awake() or not self.extra_available(key):
                     raise ContextError("Tela desligada ou vínculo ADB alterado.")
                 if key == "auto_light":
@@ -269,27 +280,23 @@ class PictureCoordinator(DataUpdateCoordinator):
                     self.async_update_listeners()
                     return
                 if key == "audio_route":
-                    await audio.select_output(shell, value)
+                    await direct_audio.select_output(shell, value, self._confirm_awake)
                 elif key == "hdmi":
                     await hdmi.select_hdmi(shell, self.probe, value)
                 elif key in _CEC:
                     await hdmi.set_cec(shell, key, value)
                 elif key == "picture_mode":
-                    await picture_extras.set_mode(shell, self.probe, expected, value)
+                    await direct_picture.set_mode(shell, self.probe, expected, value)
                 elif key == "blue_light":
                     await picture_extras.set_filter(shell, self.probe, expected, value)
                 elif key == "temporary_backlight":
                     await picture_extras.set_temporary_backlight(shell, self.probe, expected, value)
-                elif key == "equalizer_menu":
-                    await audio.open_equalizer(shell)
-                elif key == "advanced_sound_menu":
-                    await audio.open_advanced_sound(shell)
                 else:
-                    await shortcuts.open_menu(shell, key)
+                    raise ContextError("Comando não reconhecido.")
             except _EXTRA_ERRORS as error:
                 raise HomeAssistantError(str(error)) from error
             finally:
-                if key not in _MENUS and key != "auto_light":
+                if key != "auto_light":
                     self.ambient.reset()
                     self.async_set_updated_data(await self._read_all())
 
