@@ -105,12 +105,13 @@ class PictureCoordinator(DataUpdateCoordinator):
 
     async def _check_power(self, result, state):
         """Distinguish a sleeping panel from an idle Android media session."""
-        if self.state_is_active(state):
-            return True
-        if state.state == "off":
+        if self.state_is_active(state) or state.state == "off":
             result["screen_confirmed_on"] = await self.probe.screen_on()
             if result["screen_confirmed_on"]:
                 return True
+            if state.state != "off":
+                result["status"] = "panel_not_confirmed"
+                return False
         result["status"] = f"adb_{state.state}"
         return False
 
@@ -187,6 +188,9 @@ class PictureCoordinator(DataUpdateCoordinator):
     async def _async_update_data(self):
         async with self.operation_lock:
             snapshot = await self._read_all()
+            if self.auto_light and snapshot["status"] == "panel_not_confirmed":
+                self.auto_light = False
+                snapshot["extra_error"] = "auto_light_stopped"
             expected = snapshot["observation"]
             current = snapshot["values"].get("backlight")
             level = self.ambient.target(
@@ -313,10 +317,12 @@ class PictureCoordinator(DataUpdateCoordinator):
             raise ContextError("Ajustes bloqueados ou entrada atual não identificada.")
 
         async def guard():
-            if not self.adb_active or not await self.probe.screen_on():
-                raise ContextError("A TV não confirmou que a tela está ligada antes do ajuste.")
-            if await self.probe.observe_source() != expected.input or not self.adb_active:
+            if not self.adb_active or await self.probe.observe_source() != expected.input:
                 raise ContextError("A entrada, o sinal ou a disponibilidade mudou antes do ajuste.")
+            # The player can go off while the source dump is in flight. An
+            # earlier panel snapshot must never authorize this final write.
+            if not self.adb_active or not await self._confirm_awake():
+                raise ContextError("A TV não confirmou que a tela está ligada antes do ajuste.")
 
         actual = await self.controller.set(
             setting, value, expected_picture_mode=expected.picture_mode, guard=guard

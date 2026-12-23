@@ -54,7 +54,7 @@ def _require_current(expected: PictureObservation) -> None:
 
 
 async def _check_source(probe: SourceProbe, expected: PictureObservation) -> None:
-    if not await probe.screen_on() or await probe.observe_source() != expected.input:
+    if await probe.observe_source() != expected.input or not await probe.screen_on():
         raise ContextError("A tela, a entrada ou o sinal mudou durante o ajuste.")
 
 

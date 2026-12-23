@@ -1,4 +1,4 @@
-# TCL Picture Lab 0.3.0
+# TCL Picture Lab 0.3.1
 
 Integração experimental e independente para consultar e ajustar uma TV TCL pelo Home Assistant (HA). Usa a entidade da integração oficial [Android Debug Bridge](https://www.home-assistant.io/integrations/androidtv/) já configurada no HA. As consultas e os comandos são locais.
 
@@ -91,12 +91,22 @@ Os perfis podem incluir iluminação, contraste, contraste dinâmico e espaço d
 
 ## Diagnóstico e limitações
 
+A partir da versão 0.3.1, a presença de uma tela virtual não impede o reconhecimento do painel físico. A integração cruza a identificação da tela interna principal com o controlador de energia correspondente. Exige que o Android esteja acordado e estável e que o painel esteja habilitado, ligado e pronto. Uma tela virtual ligada não libera comandos se o painel estiver desligado. Uma resposta incompleta ou contraditória mantém o bloqueio.
+
+O dispositivo inclui dois sensores na seção **Diagnóstico**, inclusive no modo de leitura. O atributo `origem` distingue dados obtidos na TV dos valores cadastrados no Home Assistant.
+
+- **IP da TV** mostra o IPv4 observado no Wi-Fi ou na rede cabeada. Se houver vários endereços, usa o que coincide com o cadastro ADB. Sem um endereço inequívoco, recorre ao IP configurado, se houver.
+- **Porta de depuração Wi-Fi** prioriza a porta de conexão [ADB Wi-Fi com TLS](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/docs/dev/adb_wifi.md) e depois a porta [ADB TCP](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/daemon/main.cpp) informada pelo Android. Na ausência dessas leituras, mostra a porta de destino cadastrada no Android Debug Bridge. As portas de pareamento e de um servidor ADB intermediário ficam fora dessa leitura.
+
+Os valores de cadastro podem aparecer durante o repouso, sem indicar que a TV está acessível. A integração não ativa a depuração, não altera a rede e não refaz o pareamento. O IP e a porta ficam visíveis no HA e podem constar no histórico local. Oculte esses dados ao compartilhar capturas ou diagnósticos.
+
 Consulte `adb_entity_id`, `adb_entity_state` e `confirmed_readings` no diagnóstico. O vínculo acompanha a identidade registrada da entidade ADB, inclusive após uma renomeação. Se a configuração ADB for substituída, refaça o vínculo.
 
 | Estado | O que conferir |
 |---|---|
 | `adb_entity_not_linked` ou `adb_state_missing` | Confira a entrada ADB original e se a entidade está habilitada e carregada. |
 | `adb_off` | O reprodutor indicou `off` e a TV não confirmou a tela ligada. Em HDMI, o ADB pode indicar `off` durante a reprodução. A integração consulta a energia sem despertar a TV e expõe `screen_confirmed_on`. |
+| `panel_not_confirmed` | O reprodutor informou atividade, mas o painel físico não confirmou estar ligado e pronto. Confira a tela e aguarde a próxima leitura. |
 | `adb_unknown`, `adb_standby` ou `adb_unavailable` | Aguarde a recuperação da entidade. As consultas são retomadas por mudança de disponibilidade ou atualização periódica. |
 | `context_incomplete` | As dez leituras de imagem foram obtidas, mas falta uma parte do contexto. Confira a entrada e o formato ativo. |
 | `partial_readings` | Confira quais ajustes aparecem em `confirmed_readings` antes de automatizar. |

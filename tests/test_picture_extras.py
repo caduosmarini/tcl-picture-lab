@@ -11,14 +11,8 @@ from custom_components.tcl_picture_lab.protocol import DisplayError, SETTINGS, U
 from custom_components.tcl_picture_lab.source_probe import (
     INPUT_PROPERTY, POWER_COMMAND, PictureObservation, SourceObservation, SourceProbe,
 )
+from test_coordinator import SCREEN_ON as SCREEN
 from test_protocol import FakeShell, parcel
-
-
-SCREEN = """mWakefulness=Awake
-mWakefulnessChanging=false
-Display Power Controllers: size=1
-mScreenState=ON
-mScreenReady=true"""
 
 
 def node(label, attributes="", children=""):

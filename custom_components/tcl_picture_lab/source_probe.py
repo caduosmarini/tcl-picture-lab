@@ -10,9 +10,20 @@ from .context import ContextError, SOURCES, SIGNALS, VideoContext
 
 INPUT_PROPERTY = "getprop sys.tcl.inputid unknown"
 APP_COMMAND = "dumpsys window displays | grep 'mCurrentFocus=' || echo unknown"
+# Android creates extra controllers for virtual displays. Keep only the logical
+# ID and type, never the display name, owner or device identifier. A controller
+# repeats mDisplayId in several subsections, so use its own header for binding.
 POWER_COMMAND = (
-    "dumpsys power | grep -E '^[[:space:]]*mWakefulness(Changing)?='; "
-    "dumpsys display | grep -E '^[[:space:]]*(Display Power Controllers:|mScreenState=|mScreenReady=)'"
+    "dumpsys power | grep -E '^[[:space:]]*mWakefulness(Changing)?=[A-Za-z]+[[:space:]]*$'; "
+    "(dumpsys display && echo TCL_DISPLAY_END) | sed -nE "
+    "'s/^[[:space:]]+//; s/[[:space:]]+$//; "
+    "/^(Logical Displays: size=[0-9]+|Display Power Controllers: size=[0-9]+|TCL_DISPLAY_END)$/p; "
+    "/^Display [0-9]+:$/,/^mBaseDisplayInfo=/ { "
+    "/^(Display [0-9]+:|mDisplayId=[0-9]+|mIsEnabled=(true|false))$/p; "
+    r"s/^mBaseDisplayInfo=DisplayInfo\{.*displayId ([0-9]+),.*type ([A-Z]+).*$/base=\1 \2/p; }; "
+    "/^Display Power Controller:$/,/^Display Power Controller Locked State:$/ { "
+    "/^(Display Power Controller:|mDisplayId=[0-9]+)$/p; }; "
+    "/^(Display Power State:|mScreenState=[A-Z_]+|mScreenReady=(true|false))$/p'"
 )
 HDMI_COMMAND = (
     INPUT_PROPERTY + "; "
@@ -32,14 +43,49 @@ CHANNEL_PLUS_CHECK = (
 
 
 def screen_is_on(response: str) -> bool:
-    """Require a stable, awake TV with exactly one active display controller."""
-    return [line.strip() for line in response.splitlines() if line.strip()] == [
-        "mWakefulness=Awake",
-        "mWakefulnessChanging=false",
-        "Display Power Controllers: size=1",
-        "mScreenState=ON",
-        "mScreenReady=true",
-    ]
+    """Require a complete display map and an enabled, ready internal panel 0."""
+    lines = [line.strip() for line in response.splitlines() if line.strip()]
+    if (lines[:2] != ["mWakefulness=Awake", "mWakefulnessChanging=false"]
+            or lines[-1] != "TCL_DISPLAY_END"):
+        return False
+    count = re.fullmatch(r"Logical Displays: size=([1-9][0-9]?)", lines[2])
+    if not count:
+        return False
+    size = int(count[1])
+    # Each logical display has four rows, each power controller has five.
+    split = 3 + 4 * size
+    if len(lines) != 5 + 9 * size or lines[split] != f"Display Power Controllers: size={size}":
+        return False
+
+    displays = set()
+    for pos in range(3, split, 4):
+        match = re.fullmatch(
+            r"Display (0|[1-9][0-9]*):\nmDisplayId=\1\nmIsEnabled=(true|false)\n"
+            r"base=\1 (INTERNAL|VIRTUAL|EXTERNAL|WIFI|OVERLAY)",
+            "\n".join(lines[pos:pos + 4]),
+        )
+        if not match or match[1] in displays:
+            return False
+        display_id, enabled, kind = match.groups()
+        if (display_id == "0") != (kind == "INTERNAL") or (display_id == "0" and enabled != "true"):
+            return False
+        displays.add(display_id)
+
+    if "0" not in displays:
+        return False
+    for pos in range(split + 1, len(lines) - 1, 5):
+        match = re.fullmatch(
+            r"Display Power Controller:\nmDisplayId=([0-9]+)\nDisplay Power State:\n"
+            r"mScreenState=([A-Z_]+)\nmScreenReady=(true|false)",
+            "\n".join(lines[pos:pos + 5]),
+        )
+        if not match or match[1] not in displays:
+            return False
+        display_id, state, ready = match.groups()
+        if display_id == "0" and (state != "ON" or ready != "true"):
+            return False
+        displays.remove(display_id)
+    return not displays
 
 
 def hdmi_source(raw: str, response: str) -> str:

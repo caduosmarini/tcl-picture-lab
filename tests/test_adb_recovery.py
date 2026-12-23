@@ -15,20 +15,11 @@ from custom_components.tcl_picture_lab.const import (
 from custom_components.tcl_picture_lab.features import EXTRA_COMMAND
 from custom_components.tcl_picture_lab.protocol import SETTINGS
 from custom_components.tcl_picture_lab.source_probe import HDMI_COMMAND, INPUT_PROPERTY, POWER_COMMAND
-from test_coordinator import EXTRA_OUTPUT, CoordinatorStub, HAError, StoreStub
+from test_coordinator import EXTRA_OUTPUT, SCREEN_ON, CoordinatorStub, HAError, StoreStub
 from test_protocol import FakeShell
 
 
-SCREEN_OFF = """mWakefulness=Asleep
-mWakefulnessChanging=false
-Display Power Controllers: size=1
-mScreenState=OFF
-mScreenReady=true"""
-SCREEN_ON = """mWakefulness=Awake
-mWakefulnessChanging=false
-Display Power Controllers: size=1
-mScreenState=ON
-mScreenReady=true"""
+SCREEN_OFF = SCREEN_ON.replace("=Awake", "=Asleep").replace("=ON", "=OFF")
 
 
 class ImmediateCoordinator(CoordinatorStub):
@@ -103,7 +94,12 @@ class ADBRecoveryTests(unittest.IsolatedAsyncioTestCase):
             storage={},
             bus=SimpleNamespace(async_listen=Mock(return_value=Mock())),
             services=SimpleNamespace(async_call=self.call),
-            config_entries=SimpleNamespace(async_forward_entry_setups=self.setup_sensors),
+            config_entries=SimpleNamespace(
+                async_forward_entry_setups=self.setup_sensors,
+                async_get_entry={"adb_entry": SimpleNamespace(
+                    domain="androidtv", data={"host": "192.0.2.21", "port": 5555, "adb_server_port": 5037},
+                )}.get,
+            ),
         )
         self.assertTrue(await async_setup_entry(self.hass, self.entry))
         self.assertEqual(self.status.native_value, "adb_off")
@@ -113,13 +109,14 @@ class ADBRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def setup_sensors(self, entry, platforms):
         from custom_components.tcl_picture_lab.sensor import (
-            ContextSensor, PictureSensor, PictureStatus, async_setup_entry as setup,
+            ConnectionSensor, ContextSensor, PictureSensor, PictureStatus, async_setup_entry as setup,
         )
 
         self.assertIn("sensor", platforms)
         sensors = []
         await setup(self.hass, entry, sensors.extend)
         self.status = next(sensor for sensor in sensors if isinstance(sensor, PictureStatus))
+        self.connection = {s.key: s for s in sensors if isinstance(s, ConnectionSensor)}
         self.source = next(sensor for sensor in sensors if isinstance(sensor, ContextSensor) and sensor.key == "source")
         self.readings = {sensor.key: sensor for sensor in sensors if isinstance(sensor, PictureSensor)}
         self.extras = {
@@ -161,6 +158,34 @@ class ADBRecoveryTests(unittest.IsolatedAsyncioTestCase):
         previous = hass.states[entity_id]
         current = hass.states[entity_id] = SimpleNamespace(state=value)
         await callback(SimpleNamespace(data={"entity_id": entity_id, "old_state": previous, "new_state": current}))
+
+    async def test_virtual_display_does_not_block_our_panel_and_reports_network(self):
+        self.assertEqual(self.connection["tv_ip"].native_value, "192.0.2.21")
+        self.assertEqual(self.connection["debug_port"].native_value, 5555)
+        self.assertIn("Home Assistant", self.connection["debug_port"].extra_state_attributes["origem"])
+        self.responses[POWER_COMMAND] = SCREEN_ON.replace("size=1", "size=2").replace(
+            "Display Power Controllers:",
+            "Display 7:\nmDisplayId=7\nmIsEnabled=true\nbase=7 VIRTUAL\nDisplay Power Controllers:",
+        ).replace("TCL_DISPLAY_END", "Display Power Controller:\nmDisplayId=7\nDisplay Power State:\n"
+                  "mScreenState=ON\nmScreenReady=true\nTCL_DISPLAY_END")
+        self.responses[EXTRA_COMMAND] = EXTRA_OUTPUT.replace("TCL_END", "service.adb.tls.port=37631\nTCL_END")
+        await self.entry.runtime_data.async_request_refresh()
+        self.assertTrue(self.status.extra_state_attributes["screen_confirmed_on"])
+        self.assertCountEqual(self.status.extra_state_attributes["confirmed_readings"], SETTINGS)
+        self.assertEqual(self.connection["tv_ip"].extra_state_attributes["origem"], "TV")
+        self.assertEqual(self.connection["debug_port"].native_value, 37631)
+        self.assertIn("TLS", self.connection["debug_port"].extra_state_attributes["origem"])
+        self.assertNotIn("192.0.2.21", str(self.status.extra_state_attributes))
+        self.responses[POWER_COMMAND] = self.responses[POWER_COMMAND].replace("=ON", "=OFF", 1)
+        await self.entry.runtime_data.async_request_refresh()
+        self.assertEqual(self.status.native_value, "adb_off")
+        self.assertFalse(self.readings["backlight"].available)
+        self.assertEqual(self.connection["debug_port"].native_value, 5555)
+        self.tv.commands.clear()
+        await self.change_state("playing")
+        self.assertEqual(self.status.native_value, "panel_not_confirmed")
+        self.assertFalse(self.readings["backlight"].available)
+        self.assertEqual(self.tv.commands, [])
 
     async def test_playing_restores_readings_with_stale_id_and_empty_input_map(self):
         self.responses[POWER_COMMAND] = SCREEN_ON

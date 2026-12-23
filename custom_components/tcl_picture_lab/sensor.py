@@ -4,6 +4,7 @@ from homeassistant.components.sensor import SensorEntity
 from homeassistant.const import EntityCategory
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .connection import connection_details
 from .const import LABELS
 from .extra_entities import sensors
 from .protocol import SETTINGS
@@ -14,6 +15,10 @@ _EXPERIMENTAL = ("picture_mode", "blue_light_filter", "auto_light", "audio_route
 async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = entry.runtime_data
     entities = [PictureStatus(coordinator, entry.entry_id)]
+    entities.extend((
+        ConnectionSensor(coordinator, entry, "tv_ip", "IP da TV", "mdi:ip-network"),
+        ConnectionSensor(coordinator, entry, "debug_port", "Porta de depuração Wi-Fi", "mdi:ethernet"),
+    ))
     entities.extend(ContextSensor(coordinator, entry.entry_id, key, label)
                     for key, label in (("source", "Entrada ativa"), ("signal", "Sinal ativo"), ("app", "Aplicativo ativo")))
     entities.extend(
@@ -23,6 +28,38 @@ async def async_setup_entry(hass, entry, async_add_entities):
     )
     entities.extend(sensors(coordinator, entry.entry_id))
     async_add_entities(entities)
+
+
+class ConnectionSensor(CoordinatorEntity, SensorEntity):
+    """Show the source of each value, including configured values during sleep."""
+
+    _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator, entry, key, name, icon):
+        super().__init__(coordinator)
+        self._entry = entry
+        self.key = key
+        self._attr_unique_id = f"{entry.entry_id}_{key}"
+        self._attr_name = name
+        self._attr_icon = icon
+        self._attr_device_info = coordinator.device_info
+
+    @property
+    def _reading(self):
+        return connection_details(self.coordinator, self._entry).get(self.key, (None, None))
+
+    @property
+    def available(self):
+        return super().available and self._reading[0] is not None
+
+    @property
+    def native_value(self):
+        return self._reading[0]
+
+    @property
+    def extra_state_attributes(self):
+        return {"origem": self._reading[1]} if self.available else {}
 
 
 class PictureSensor(CoordinatorEntity, SensorEntity):

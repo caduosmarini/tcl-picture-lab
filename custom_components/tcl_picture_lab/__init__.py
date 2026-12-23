@@ -67,9 +67,9 @@ async def async_setup_entry(hass, entry):
                 return False
             if resolve_entity_id() != snapshot["adb_entity_id"]:
                 return False
-            if not snapshot["screen_confirmed_on"]:
+            if not snapshot["screen_confirmed_on"] or snapshot["adb_entity_state"] != "off":
                 # Preserve the next scheduled poll. Only power was checked here.
-                coordinator.data = {**snapshot, "screen_confirmed_on": True}
+                coordinator.data = {**snapshot, "screen_confirmed_on": True, "adb_entity_state": "off"}
                 coordinator.async_update_listeners()
             return True
 

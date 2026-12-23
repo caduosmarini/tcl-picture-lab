@@ -18,6 +18,22 @@ from custom_components.tcl_picture_lab.transport import TransportError
 from test_protocol import FakeShell
 
 
+SCREEN_ON = """mWakefulness=Awake
+mWakefulnessChanging=false
+Logical Displays: size=1
+Display 0:
+mDisplayId=0
+mIsEnabled=true
+base=0 INTERNAL
+Display Power Controllers: size=1
+Display Power Controller:
+mDisplayId=0
+Display Power State:
+mScreenState=ON
+mScreenReady=true
+TCL_DISPLAY_END"""
+
+
 EXTRA_OUTPUT = """TCL_HDMI
   mIsCecAvailable: true
   mSystemAudioActivated: false
@@ -38,6 +54,9 @@ Light Sensor GT4315_DALS_Z1 0x00000000 | status: active | pending flush events 0
  49 (ts=101.223311, wall=15:00:01.223) 120.00, 2467.00, 0.00,
  50 (ts=102.222221, wall=15:00:02.222) 120.50, 2419.00, 0.00,
 102.60 324.00
+TCL_NETWORK
+wlan0=192.0.2.21
+service.adb.tcp.port=5555
 TCL_END"""
 
 
@@ -114,10 +133,7 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
             if command == POWER_COMMAND:
                 if not self.screen_on:
                     return "mWakefulness=Asleep\nmScreenState=OFF"
-                return (
-                    "mWakefulness=Awake\nmWakefulnessChanging=false\n"
-                    "Display Power Controllers: size=1\nmScreenState=ON\nmScreenReady=true"
-                )
+                return SCREEN_ON
             if command == INPUT_PROPERTY:
                 return self.raw
             if command == HDMI_COMMAND:

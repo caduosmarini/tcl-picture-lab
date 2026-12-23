@@ -1,11 +1,123 @@
+import os
+from pathlib import Path
+import shutil
+import subprocess
 import unittest
 
 from custom_components.tcl_picture_lab.context import ContextError
 from custom_components.tcl_picture_lab.source_probe import (
     CHANNEL_PLUS, CHANNEL_PLUS_CHECK,
-    APP_COMMAND, HDMI_COMMAND, INPUT_PROPERTY, SourceProbe, ambient_backlight,
+    APP_COMMAND, HDMI_COMMAND, INPUT_PROPERTY, POWER_COMMAND, SourceProbe, ambient_backlight,
     hdmi_source, input_identifier, normalize_signal, parse_input_map, screen_is_on,
 )
+
+
+SHELL = shutil.which("sh")
+if not SHELL and os.name == "nt" and "ProgramFiles" in os.environ:
+    SHELL = shutil.which("sh.exe", path=str(Path(os.environ["ProgramFiles"]) / "Git" / "bin"))
+
+
+def logical(display, kind, enabled="true"):
+    return f"Display {display}:\nmDisplayId={display}\nmIsEnabled={enabled}\nbase={display} {kind}"
+
+
+def controller(display, state="ON", ready="true"):
+    return (f"Display Power Controller:\nmDisplayId={display}\nDisplay Power State:\n"
+            f"mScreenState={state}\nmScreenReady={ready}")
+
+
+def power(displays, controllers):
+    return "\n".join((
+        "mWakefulness=Awake", "mWakefulnessChanging=false",
+        f"Logical Displays: size={len(displays)}", *displays,
+        f"Display Power Controllers: size={len(controllers)}", *controllers, "TCL_DISPLAY_END",
+    ))
+
+
+class ScreenTests(unittest.TestCase):
+    def test_screen_must_be_awake_stable_and_unambiguous(self):
+        on = power([logical(0, "INTERNAL")], [controller(0)])
+        self.assertTrue(screen_is_on(on))
+        self.assertTrue(screen_is_on(on.replace("\n", "\r\n  ")))
+        for invalid in (
+            on.replace("Awake", "Asleep"), on.replace("false", "true"),
+            on.replace("=ON", "=OFF"), on.replace("size=1", "size=2"),
+            on.replace("Ready=true", "Ready=false"), on + "\nmScreenState=OFF",
+            on.replace("INTERNAL", "VIRTUAL"), on.replace("base=0", "base=1"),
+            on.replace("Enabled=true", "Enabled=false"), on.replace("mDisplayId=0", "mDisplayId=3", 1),
+            "mScreenState=ON", "Permission denied", "",
+        ):
+            with self.subTest(response=invalid):
+                self.assertFalse(screen_is_on(invalid))
+
+    def test_virtual_display_does_not_determine_internal_screen_state(self):
+        displays = [logical(0, "INTERNAL"), logical(3, "VIRTUAL")]
+        for secondary in (controller(3), controller(3, "OFF"), controller(3, "DOZE", "false")):
+            self.assertTrue(screen_is_on(power(displays, [controller(0), secondary])))
+            self.assertTrue(screen_is_on(power(displays[::-1], [controller(0), secondary])))
+            self.assertTrue(screen_is_on(power(displays, [secondary, controller(0)])))
+        for main in (controller(0, "OFF"), controller(0, "DOZE"), controller(0, "ON", "false")):
+            self.assertFalse(screen_is_on(power(displays, [controller(3), main])))
+        self.assertFalse(screen_is_on(power(
+            [logical(0, "INTERNAL", "false"), logical(3, "VIRTUAL")], [controller(0), controller(3)]
+        )))
+
+    def test_incomplete_duplicate_and_conflicting_controllers_are_rejected(self):
+        displays = [logical(0, "INTERNAL"), logical(3, "VIRTUAL")]
+        controllers = [controller(0), controller(3)]
+        sample = power(displays, controllers)
+        for length in range(len(sample.splitlines())):
+            self.assertFalse(screen_is_on("\n".join(sample.splitlines()[:length])))
+        for invalid in (
+            power(displays, [controller(3)]), power(displays, [controller(0), controller(0)]),
+            power(displays, [controller(0), controller(8)]), power([logical(3, "VIRTUAL")], [controller(3)]),
+            power([logical(0, "INTERNAL"), logical(3, "INTERNAL")], controllers),
+            power([logical(0, "INTERNAL"), logical(0, "VIRTUAL")], controllers),
+            power([logical(0, "VIRTUAL"), logical(3, "INTERNAL")], controllers),
+            sample.replace("mScreenReady=true", "mScreenReady=true\nmScreenReady=false", 1),
+            sample.replace("base=3 VIRTUAL", "base=0 VIRTUAL"),
+        ):
+            with self.subTest(response=invalid):
+                self.assertFalse(screen_is_on(invalid))
+
+    @unittest.skipUnless(SHELL, "Requires a local POSIX shell")
+    def test_power_command_reduces_realistic_dump_without_names_or_repeated_ids(self):
+        dump = "Display Devices: size=2\n  Logical Displays: size=2\n"
+        for display, kind in ((0, "INTERNAL"), (3, "VIRTUAL")):
+            dump += (
+                f"  Display {display}:\n    mDisplayId={display}\n    mIsEnabled=true\n"
+                "    mPrimaryDisplayDevice=private-device\n"
+                f'    mBaseDisplayInfo=DisplayInfo{{"private-name", displayId {display}, '
+                f'type {kind}, uniqueId "private-device", owner private-app}}\n'
+                "    mOverrideDisplayInfo=DisplayInfo{displayId 7, type EXTERNAL, private-app}\n"
+            )
+        dump += "Display Power Controllers: size=2\n"
+        for display in (3, 0):
+            dump += (
+                f"Display Power Controller:\n  mDisplayId={display}\n"
+                "Display Power Controller Locked State:\nDisplay Power Controller Configuration:\n"
+                f"Display Power Controller Thread State:\n  mDisplayId={display}\n"
+                "Display Power State:\n  mScreenState=ON\n  mScreenReady=true\n"
+                f"  mDisplayId={display}\n  mDisplayId={display}\n"
+            )
+        self.assertLess(len(POWER_COMMAND), 1800)
+        for exit_code in (0, 1):
+            script = (
+                'dumpsys() { case "$1" in power) echo "  mWakefulness=Awake"; '
+                'echo "  mWakefulnessChanging=false"; echo private-power ;; '
+                f'display) cat; return {exit_code} ;; esac; }}; ' + POWER_COMMAND
+            )
+            result = subprocess.run(
+                [SHELL, "-c", script], input=dump, text=True,
+                capture_output=True, check=True, timeout=5,
+            )
+            self.assertNotIn("private", result.stdout)
+            self.assertEqual(result.stderr, "")
+            self.assertEqual(screen_is_on(result.stdout), exit_code == 0)
+            if exit_code == 0:
+                self.assertEqual("\n".join(line.strip() for line in result.stdout.splitlines()), power(
+                    [logical(0, "INTERNAL"), logical(3, "VIRTUAL")], [controller(3), controller(0)]
+                ))
 
 
 class SourceTests(unittest.IsolatedAsyncioTestCase):
@@ -121,20 +233,6 @@ class SourceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(observation.input.raw_input)
         self.assertFalse(observation.current_identified)
         self.assertEqual(self.calls, ["getprop sys.tcl.inputid unknown"] * 2)
-
-    def test_screen_must_be_awake_stable_and_unambiguous(self):
-        on = (
-            "mWakefulness=Awake\n  mWakefulnessChanging=false\n"
-            "Display Power Controllers: size=1\n  mScreenState=ON\n  mScreenReady=true"
-        )
-        self.assertTrue(screen_is_on(on))
-        for invalid in (
-            on.replace("Awake", "Asleep"), on.replace("false", "true"),
-            on.replace("=ON", "=OFF"), on.replace("size=1", "size=2"),
-            on.replace("Ready=true", "Ready=false"), on + "\nmScreenState=OFF",
-            "mScreenState=ON", "Permission denied", "",
-        ):
-            self.assertFalse(screen_is_on(invalid))
 
     async def test_confirmed_cec_alias_and_apps(self):
         self.raw = "HDMI400008"
