@@ -1,4 +1,4 @@
-# TCL Picture Lab 0.4.0
+# TCL Picture Lab 0.4.1
 
 Integração experimental e independente para consultar e ajustar uma TV TCL pelo Home Assistant (HA). Usa a entidade da integração oficial [Android Debug Bridge](https://www.home-assistant.io/integrations/androidtv/) já configurada no HA. As consultas e os comandos são locais.
 
@@ -41,6 +41,8 @@ As entidades ficam agrupadas em um dispositivo TCL Picture Lab. A integração a
 
 Na G08 com Android 14 e firmware `V8-T653T01-LF1V632`, o seletor de modo envia o ajuste pelo serviço de imagem da TCL. Exige uma HDMI confirmada e em primeiro plano no painel físico. A seleção direta foi verificada na família **Dolby Visão IQ (51)**, **Filme brilhante (46)** e **Filme escuro (47)**. Um sensor que informe um sinal incompatível bloqueia a seleção. O componente mantém os demais modos somente para consulta até que haja validação.
 
+Desde a versão 0.4.1, o seletor também fica indisponível quando a leitura periódica detecta uma janela sobre a HDMI. Volte à reprodução e aguarde a próxima leitura. A integração verifica novamente a entrada, o foco e o modo na própria TV antes de enviar o comando. A mudança de modo pode alterar os demais valores de imagem, por isso a integração relê todos esses valores.
+
 O nível de preto é um ajuste separado da iluminação do painel. Nitidez, gama, escurecimento local, mapeamento de tons HDR, interpolação de movimento e VRR continuam sem controle direto.
 
 ### Fontes e HDMI-CEC
@@ -55,6 +57,8 @@ O nível de preto é um ajuste separado da iluminação do painel. Nitidez, gama
 O seletor **Saída de áudio** alterna entre **Alto-falantes da TV** e **ARC/eARC**. O sensor **Saída de áudio ativa** verifica a rota de mídia do Android. Uma conexão eARC pode existir sem que o áudio esteja saindo por ela. Se o Android indicar Bluetooth, várias rotas ou uma saída desconhecida, o seletor fica indisponível.
 
 Na mesma versão da G08, a seleção direta altera somente a preferência TCL `tcl_device_out_type` entre saída interna (2) e ARC/eARC (16). A preferência e a saída efetiva de mídia precisam coincidir antes e depois da troca. O modo automático, uma rota ambígua ou um firmware sem validação impedem a mudança. Uma troca pode interromper brevemente o som. Se a confirmação falhar, confira a saída ativa antes de tentar de novo.
+
+Após uma troca de som confirmada, a versão 0.4.1 atualiza a rota de mídia, o HDMI-CEC e os diagnósticos sem esperar uma nova leitura de cada ajuste de imagem. O componente ainda verifica se a entrada se manteve estável e o painel continua ligado. Se a confirmação falhar, ele solicita uma leitura completa sem repetir a escrita.
 
 Os sensores de diagnóstico de EQ0 a EQ6, modo de som, balanço, modo noturno, Dolby Atmos e atraso da saída digital vêm desabilitados por padrão. Os números são códigos brutos do Android, sem conversão para dB, milissegundos ou perfis.
 

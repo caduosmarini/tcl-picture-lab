@@ -73,6 +73,8 @@ def _unavailable_reasons(coordinator, preset_names):
         reasons["Modo de imagem (experimental)"] = picture or (
             "O modo de imagem exige uma entrada HDMI confirmada."
             if observation.input.source not in ("HDMI1", "HDMI2", "HDMI3", "HDMI4")
+            else "A HDMI não está em primeiro plano na tela da TV."
+            if extras.get("hdmi_in_focus") is not True
             else no_method if not coordinator.selection_method("picture_mode")
             else "O modo atual não tem opções de troca reconhecidas."
         )

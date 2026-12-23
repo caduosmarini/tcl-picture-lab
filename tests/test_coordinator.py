@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 from custom_components.tcl_picture_lab import audio, direct_audio, direct_picture, hdmi
 from custom_components.tcl_picture_lab.context import VideoContext
-from custom_components.tcl_picture_lab.features import EXTRA_COMMAND
+from custom_components.tcl_picture_lab.features import AUDIO_REFRESH, EXTRA_COMMAND
 from custom_components.tcl_picture_lab.protocol import PictureController
 from custom_components.tcl_picture_lab.sleep_timer import READ_TIMER
 from custom_components.tcl_picture_lab.source_probe import (
@@ -56,6 +56,7 @@ Light Sensor GT4315_DALS_Z1 0x00000000 | status: active | pending flush events 0
  50 (ts=102.222221, wall=15:00:02.222) 120.50, 2419.00, 0.00,
 102.60 324.00
 TCL_NETWORK
+panelFocus=player
 wlan0=192.0.2.21
 service.adb.tcp.port=5555
 TCL_END"""
@@ -118,6 +119,8 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
 
         async def shell(command):
             self.commands.append(command)
+            if command == AUDIO_REFRESH:
+                return f"{self.raw}\n{self.extra_output}\n__PANEL__\n{SCREEN_ON}\n{self.raw}"
             if command == EXTRA_COMMAND:
                 if isinstance(self.extra_output, TransportError):
                     raise self.extra_output
@@ -241,12 +244,16 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
             await self.coordinator.async_run_extra("audio_route", audio.ARC)
             select.assert_awaited_once()
         self.assertEqual(self.coordinator.data["extras"]["audio_route"], audio.ARC)
+        self.assertIn(AUDIO_REFRESH, self.commands)
+        self.assertNotIn(EXTRA_COMMAND, self.commands)
+        self.assertNotIn(READ_TIMER, self.commands)
+        self.assertEqual(self.coordinator.data["values"]["backlight"], 50)
         self.assertFalse(self.coordinator.operation_lock.locked())
         self.assertEqual(self.setter_calls(), [])
 
     async def test_direct_selection_preferred_and_never_falls_back_on_failure(self):
         for key, direct, attr, target in (
-            ("audio_route", direct_audio, "select_output", audio.ARC),
+            ("audio_route", direct_audio, "select_output", audio.TV),
             ("picture_mode", direct_picture, "set_mode", 1),
         ):
             with (self.subTest(key=key), patch.object(direct, "supported", return_value=True),
@@ -259,6 +266,34 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
                     await self.coordinator.async_run_extra(key, target)
                 self.assertEqual(send.await_count, 2)
                 self.assertFalse(any("input keyevent" in c or "am start" in c for c in self.commands))
+
+    async def test_audio_disagreement_requires_full_refresh_and_never_retries(self):
+        self.commands.clear()
+        with patch.object(direct_audio, "select_output", return_value=audio.ARC) as send:
+            with self.assertRaises(HAError):
+                await self.coordinator.async_run_extra("audio_route", audio.ARC)
+            send.assert_awaited_once()
+        self.assertIn(AUDIO_REFRESH, self.commands)
+        self.assertIn(EXTRA_COMMAND, self.commands)
+        self.assertEqual(self.coordinator.data["extras"]["audio_route"], audio.TV)
+
+    async def test_menu_or_ambiguous_focus_blocks_only_picture_mode(self):
+        with patch.object(direct_picture, "supported", return_value=True):
+            for text in ("panelFocus=other", "", "panelFocus=other\npanelFocus=player"):
+                self.extra_output = EXTRA_OUTPUT.replace("panelFocus=player", text)
+                await self.refresh()
+                self.assertFalse(self.coordinator.extra_available("picture_mode"))
+                self.assertTrue(self.coordinator.extra_available("audio_route"))
+
+    async def test_audio_snapshot_rejects_partial_or_changed_context(self):
+        from custom_components.tcl_picture_lab.features import confirmed_audio_extras
+
+        self.assertLess(len(AUDIO_REFRESH.encode()), 4096)
+        frame = await self.controller.shell(AUDIO_REFRESH)
+        for response in (frame[:-1], frame.replace("HW15", "HW16"), frame.replace("=ON", "=OFF"),
+                         frame.replace("TCL_END", ""), frame + "\n__PANEL__\n"):
+            with self.subTest(sample=response[-18:]), self.assertRaises(ValueError):
+                confirmed_audio_extras(response, self.probe.input_map, self.coordinator.observation)
 
     async def test_no_automatic_menu_by_default_or_after_unverified_change(self):
         self.entry.options.clear()

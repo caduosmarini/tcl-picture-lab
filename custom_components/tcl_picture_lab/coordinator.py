@@ -14,7 +14,7 @@ from .ambient import AmbientBacklight
 from .connection import add_offline_diagnostics
 from .const import CONF_ADB_ENTRY_ID, DOMAIN
 from .context import ContextError, Preset, PresetController
-from .features import EXTRA_COMMAND, parse_extras
+from .features import AUDIO_REFRESH, EXTRA_COMMAND, confirmed_audio_extras, parse_extras
 from .preset_store import PresetCollection
 from .protocol import DisplayError
 from .sleep_timer import TimerError, read_timer, set_timer
@@ -245,7 +245,8 @@ class PictureCoordinator(DataUpdateCoordinator):
         if not self.observation.current_identified:
             return False
         if key == "picture_mode":
-            return (self.observation.input.source in ("HDMI1", "HDMI2", "HDMI3", "HDMI4")
+            return (extras.get("hdmi_in_focus") is True
+                    and self.observation.input.source in ("HDMI1", "HDMI2", "HDMI3", "HDMI4")
                     and bool(picture_extras.mode_options(values["picture_mode"])))
         if key == "blue_light":
             return values.get("blue_light_filter") in (0, 1)
@@ -266,6 +267,7 @@ class PictureCoordinator(DataUpdateCoordinator):
                 raise HomeAssistantError("Recurso indisponível para o estado atual da TV.")
             shell = self.controller.shell
             expected = self.observation
+            refresh_all = key != "auto_light"
             try:
                 firmware = await self.controller.verify_firmware()
                 if firmware != self.data.get("firmware"):
@@ -281,6 +283,19 @@ class PictureCoordinator(DataUpdateCoordinator):
                     return
                 if key == "audio_route":
                     await direct_audio.select_output(shell, value, self._confirm_awake)
+                    extras = confirmed_audio_extras(
+                        await shell(AUDIO_REFRESH), self.probe.input_map, expected
+                    )
+                    if (not self.adb_active or self.resolve_entity_id() != self.data["adb_entity_id"]
+                            or extras.get("audio_route") != value
+                            or not direct_audio.supported(firmware, extras)):
+                        raise ContextError("A saída de áudio ou o vínculo ADB mudou após o ajuste.")
+                    self.ambient.reset()
+                    self.async_set_updated_data({
+                        **self.data, "adb_entity_state": self.adb_state.state,
+                        "extras": extras, "extra_error": None, "screen_confirmed_on": True,
+                    })
+                    refresh_all = False
                 elif key == "hdmi":
                     await hdmi.select_hdmi(shell, self.probe, value)
                 elif key in _CEC:
@@ -296,7 +311,7 @@ class PictureCoordinator(DataUpdateCoordinator):
             except _EXTRA_ERRORS as error:
                 raise HomeAssistantError(str(error)) from error
             finally:
-                if key != "auto_light":
+                if refresh_all:
                     self.ambient.reset()
                     self.async_set_updated_data(await self._read_all())
 

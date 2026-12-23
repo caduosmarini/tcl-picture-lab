@@ -47,7 +47,7 @@ class DiagnosticReasonTests(unittest.TestCase):
             "fingerprint": self.coordinator.controller.profile.jar_sha256,
             "values": {"picture_mode": 0, "backlight": 50},
             "extras": {
-                "light_status": "ok", "audio_route": audio.TV,
+                "light_status": "ok", "audio_route": audio.TV, "hdmi_in_focus": True,
                 "network": {"addresses": ("hidden-address",), "port": 54321},
             },
         }
@@ -82,6 +82,8 @@ class DiagnosticReasonTests(unittest.TestCase):
         self.assertEqual(self.status.extra_state_attributes["metodos_selecao"],
                          {"Saída de áudio": "direct", "Modo de imagem": "direct"})
         self.assertNotIn("Saída de áudio", self.reasons())
+        self.data["extras"]["hdmi_in_focus"] = False
+        self.assertIn("primeiro plano", self.reasons()["Modo de imagem (experimental)"])
         self.observe(source="tv")
         self.assertIn("HDMI", self.reasons()["Modo de imagem (experimental)"])
         self.data["extras"]["audio_route"] = None
