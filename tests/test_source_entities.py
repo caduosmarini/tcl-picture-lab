@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from test_adb_recovery import CoordinatorEntityStub
+from test_extra_entities import CoordinatorEntityStub
 
 
 SOURCES = ("HDMI1", "HDMI2", "HDMI3", "HDMI4", "tv", "apps")
@@ -24,7 +24,7 @@ class SourceEntityTests(unittest.IsolatedAsyncioTestCase):
         platform = importlib.import_module("custom_components.tcl_picture_lab.binary_sensor")
         self.coordinator = SimpleNamespace(
             device_info={},
-            adb_active=True,
+            panel_active=True,
             writes_enabled=False,
             observation=SimpleNamespace(
                 current_identified=True, input=SimpleNamespace(source="HDMI2"),
@@ -50,14 +50,14 @@ class SourceEntityTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(entity.available)
             self.assertIsNone(entity.is_on)
 
-    def test_indicators_require_verified_input_adb_and_picture_mode(self):
+    def test_indicators_require_verified_input_active_panel_and_picture_mode(self):
         self.coordinator.observation.current_identified = False
         self.assert_sources_unavailable()
         self.coordinator.observation.current_identified = True
 
-        self.coordinator.adb_active = False
+        self.coordinator.panel_active = False
         self.assert_sources_unavailable()
-        self.coordinator.adb_active = True
+        self.coordinator.panel_active = True
 
         self.coordinator.data["values"] = {}
         self.assert_sources_unavailable()

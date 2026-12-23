@@ -1,13 +1,13 @@
 """Read-only display values and firmware verification state."""
 
+from ipaddress import IPv4Address
+
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.const import EntityCategory
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from . import audio
-from .connection import connection_details
 from .const import LABELS
-from .extra_entities import sensors
+from .extra_entities import AUDIO_ROUTES, sensors
 from .protocol import SETTINGS
 
 _EXPERIMENTAL = ("picture_mode", "blue_light_filter", "auto_light", "audio_route")
@@ -23,18 +23,16 @@ def _unavailable_reasons(coordinator, preset_names):
         common = "Ajustes desativados nas opções da integração."
     elif data.get("screen_confirmed_on") is False:
         common = "A TV não confirmou que a tela está ligada."
-    elif not coordinator.adb_active:
-        common = "Entidade ADB indisponível."
-    elif data.get("fingerprint") != coordinator.controller.profile.jar_sha256:
+    elif not coordinator.panel_active:
+        common = "Painel HTTP indisponível. Confira a conexão e o serviço na TV."
+    elif not data.get("firmware"):
         common = "Firmware da TV sem confirmação."
-    elif not observation or "picture_mode" not in data["values"]:
-        common = "Modo de imagem sem confirmação."
-    elif data.get("adb_entity_id") != coordinator.resolve_entity_id():
-        common = "Vínculo ADB alterado. Aguarde uma nova leitura."
 
     picture = common
-    if not picture and not observation.current_identified:
+    if not picture and (not observation or not observation.current_identified):
         picture = "Entrada ou aplicativo atual sem identificação."
+    if not picture and "picture_mode" not in data["values"]:
+        picture = "Modo de imagem sem confirmação."
 
     reasons = {}
     if not (preset_names and coordinator.direct_available):
@@ -42,6 +40,8 @@ def _unavailable_reasons(coordinator, preset_names):
             reason = picture
         elif not observation.video_context.known:
             reason = "Formato do sinal de vídeo sem confirmação."
+        elif not coordinator.direct_available:
+            reason = "O painel HTTP não autorizou ajustes de imagem neste contexto."
         else:
             reason = "Nenhum perfil salvo para a combinação atual de entrada, sinal e modo."
         reasons["Perfil da entrada atual"] = reason
@@ -61,12 +61,14 @@ def _unavailable_reasons(coordinator, preset_names):
                     "saturated": "Sensor de luz saturado.",
                     "stale": "Leitura de luz desatualizada.",
                 }.get(status, "Sensor de luz indisponível."))
-        reasons["Brilho automático por luz ambiente (SDR)"] = " ".join(blockers)
+        reasons["Brilho automático por luz ambiente (SDR)"] = (
+            " ".join(blockers) or "O painel HTTP não autorizou o brilho automático neste contexto."
+        )
 
-    no_method = "Sem comando direto validado para esta versão de software ou modo da TV."
+    no_method = "O painel HTTP não confirmou o controle neste estado da TV."
     if not coordinator.extra_available("audio_route"):
         reasons["Saída de áudio"] = common or (
-            no_method if extras.get("audio_route") in (audio.TV, audio.ARC)
+            no_method if extras.get("audio_route") in AUDIO_ROUTES
             else "A TV não confirmou uma saída única nos alto-falantes ou em ARC/eARC."
         )
     if not coordinator.extra_available("picture_mode"):
@@ -107,7 +109,6 @@ class ConnectionSensor(CoordinatorEntity, SensorEntity):
 
     def __init__(self, coordinator, entry, key, name, icon):
         super().__init__(coordinator)
-        self._entry = entry
         self.key = key
         self._attr_unique_id = f"{entry.entry_id}_{key}"
         self._attr_name = name
@@ -116,7 +117,23 @@ class ConnectionSensor(CoordinatorEntity, SensorEntity):
 
     @property
     def _reading(self):
-        return connection_details(self.coordinator, self._entry).get(self.key, (None, None))
+        if self.key == "tv_ip":
+            # Accept a plain address only. Never expose a URL or authentication data.
+            host = self.coordinator.client.host
+            try:
+                configured = str(IPv4Address(host)) if isinstance(host, str) else None
+            except ValueError:
+                configured = None
+            if configured:
+                addresses = self.coordinator.data.get("extras", {}).get("addresses") or ()
+                if self.coordinator.panel_active and configured in addresses:
+                    return configured, "TV"
+                return configured, "Configuração HTTP"
+        elif self.key == "debug_port" and self.coordinator.panel_active:
+            port = self.coordinator.data.get("wifi_port")
+            if type(port) is int and 0 < port <= 65535 and port not in (5037, 5555):
+                return port, "Depuração sem fio (TLS)"
+        return None, None
 
     @property
     def available(self):
@@ -144,11 +161,11 @@ class PictureSensor(CoordinatorEntity, SensorEntity):
 
     @property
     def available(self):
-        return super().available and self.key in self.coordinator.data["values"]
+        return super().available and self.coordinator.panel_active and self.key in self.coordinator.data["values"]
 
     @property
     def native_value(self):
-        return self.coordinator.data["values"].get(self.key)
+        return self.coordinator.data["values"].get(self.key) if self.available else None
 
 
 class PictureStatus(CoordinatorEntity, SensorEntity):
@@ -170,17 +187,17 @@ class PictureStatus(CoordinatorEntity, SensorEntity):
         observation = self.coordinator.observation
         preset_names = list(self.coordinator.preset_names)
         return {
-            "adb_entity_id": self.coordinator.data["adb_entity_id"],
-            "adb_entity_state": self.coordinator.data["adb_entity_state"],
+            "transport": "http",
+            "panel_active": self.coordinator.panel_active,
             "screen_confirmed_on": self.coordinator.data["screen_confirmed_on"],
-            "display_jar_sha256": self.coordinator.data["fingerprint"],
+            "firmware": self.coordinator.data.get("firmware"),
             "extra_error": self.coordinator.data.get("extra_error"),
             "light_status": self.coordinator.data.get("extras", {}).get("light_status"),
             "writes_enabled": self.coordinator.writes_enabled,
             "raw_input": observation.input.raw_input if observation else None,
             "context_verified": bool(observation and observation.video_context.known),
-            "confirmed_readings": list(self.coordinator.data["values"]),
-            "documented_writes": [key for key, spec in self.coordinator.controller.profile.settings.items() if spec.writable],
+            "confirmed_readings": [key for key in self.coordinator.data["values"] if key in SETTINGS],
+            "documented_writes": [key for key, spec in SETTINGS.items() if spec.writable],
             "experimental_controls": list(_EXPERIMENTAL),
             "unverified_controls": [
                 *_EXPERIMENTAL, "contrast", "dynamic_contrast", "color_space",
@@ -214,11 +231,15 @@ class ContextSensor(CoordinatorEntity, SensorEntity):
         self._attr_device_info = coordinator.device_info
 
     @property
+    def available(self):
+        return super().available and self.coordinator.panel_active and self.coordinator.observation is not None
+
+    @property
     def native_value(self):
         observation = self.coordinator.observation
-        return getattr(observation.video_context, self.key) if observation else None
+        return getattr(observation.video_context, self.key) if self.available else None
 
     @property
     def extra_state_attributes(self):
         observation = self.coordinator.observation
-        return {"raw_input": observation.input.raw_input} if observation and self.key == "source" else {}
+        return {"raw_input": observation.input.raw_input} if self.available and self.key == "source" else {}

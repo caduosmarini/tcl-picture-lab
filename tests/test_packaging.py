@@ -52,7 +52,9 @@ class PackagingTests(unittest.TestCase):
         self.assertIs(self.manifest["config_flow"], True)
         self.assertEqual(self.manifest["iot_class"], "local_polling")
         self.assertEqual(self.manifest["integration_type"], "device")
-        self.assertIn("androidtv", self.manifest["dependencies"])
+        self.assertNotIn("androidtv", self.manifest.get("dependencies", []))
+        self.assertNotIn("androidtv", self.manifest.get("after_dependencies", []))
+        self.assertTrue((COMPONENT / "bridge.py").is_file())
         self.assertEqual(self.manifest["requirements"], [])
 
     def test_repository_metadata_is_consistent(self):
@@ -68,8 +70,6 @@ class PackagingTests(unittest.TestCase):
         self.assertTrue(self.manifest["codeowners"])
         self.assertTrue(all(re.fullmatch(r"@[\w-]+(?:/[\w-]+)?", owner) for owner in self.manifest["codeowners"]))
         self.assertRegex(self.hacs["homeassistant"], r"^\d{4}\.\d+\.\d+$")
-        # Android Debug Bridge must support action responses (HA 2026.10+).
-        self.assertGreaterEqual(tuple(map(int, self.hacs["homeassistant"].split("."))), (2026, 10, 0))
 
     def test_platform_modules_exist(self):
         integration = importlib.import_module(f"custom_components.{DOMAIN}")

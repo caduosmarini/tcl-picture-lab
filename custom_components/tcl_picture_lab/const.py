@@ -1,9 +1,4 @@
 DOMAIN = "tcl_picture_lab"
-CONF_ADB_ENTITY = "adb_entity"
-CONF_ADB_UNIQUE_ID = "adb_unique_id"
-CONF_ADB_ENTRY_ID = "adb_entry_id"
-CONF_ENABLE_WRITES = "enable_writes"
-CONF_INPUT_MAP = "input_map"
 CONF_SIGNAL_SENSOR = "signal_sensor"
 
 LABELS = {

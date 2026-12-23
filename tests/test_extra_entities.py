@@ -6,8 +6,16 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from test_adb_recovery import CoordinatorEntityStub
-from test_coordinator import HAError
+
+class HAError(Exception):
+    pass
+
+
+class CoordinatorEntityStub:
+    available = True
+
+    def __init__(self, coordinator):
+        self.coordinator = coordinator
 
 
 class ExtraEntityTests(unittest.IsolatedAsyncioTestCase):
@@ -40,7 +48,7 @@ class ExtraEntityTests(unittest.IsolatedAsyncioTestCase):
             **{f"eq{i}": i for i in range(7)},
         }
         self.coordinator = SimpleNamespace(
-            device_info={"name": "TCL"}, adb_active=True, writes_enabled=True,
+            device_info={"name": "TCL"}, panel_active=True, writes_enabled=True,
             observation=SimpleNamespace(input=SimpleNamespace(source="HDMI1")),
             data={"extras": self.extras, "values": {"blue_light_filter": 0, "picture_mode": 0}},
             auto_light=False, extra_available=Mock(return_value=True), async_run_extra=AsyncMock(),
@@ -76,17 +84,13 @@ class ExtraEntityTests(unittest.IsolatedAsyncioTestCase):
             self.coordinator.async_run_extra.assert_not_awaited()
 
     async def test_diagnostic_summary_does_not_include_unfiltered_extra_data(self):
-        from custom_components.tcl_picture_lab.protocol import REFERENCE_PROFILE
-
         self.coordinator.observation = None
         self.coordinator.extra_available.return_value = False
-        self.coordinator.controller = SimpleNamespace(profile=REFERENCE_PROFILE)
         self.coordinator.presets = SimpleNamespace(to_data=lambda: {"presets": []})
         self.coordinator.preset_names = ()
         self.coordinator.last_preset_result = None
         self.coordinator.data.update(
-            adb_entity_id="media_player.example", adb_entity_state="idle",
-            screen_confirmed_on=True, fingerprint=REFERENCE_PROFILE.jar_sha256,
+            screen_confirmed_on=True, firmware="V8-T653T01-LF1V632",
             extra_error="partial_readings",
         )
         self.extras["extra_payload"] = "hidden-sentinel"
@@ -94,6 +98,9 @@ class ExtraEntityTests(unittest.IsolatedAsyncioTestCase):
         status = next(e for e in entities if e._attr_unique_id == "test_diagnosis")
         attrs = status.extra_state_attributes
         self.assertEqual(attrs["metodos_selecao"], {})
+        self.assertEqual(attrs["transport"], "http")
+        self.assertTrue(attrs["panel_active"])
+        self.assertEqual(attrs["firmware"], self.coordinator.data["firmware"])
         self.assertEqual(attrs["extra_error"], "partial_readings")
         self.assertEqual(attrs["light_status"], "ok")
         self.assertNotIn("hidden-sentinel", str(attrs))
@@ -118,8 +125,18 @@ class ExtraEntityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sensors["audio_route"].native_value, "ARC/eARC")
         self.assertFalse(sensors["hdmi4"].available)
         self.assertEqual(sensors["hdmi3"].native_value, "Em espera ou indeterminada")
-        self.coordinator.adb_active = False
+        self.coordinator.panel_active = False
         self.assertFalse(any(e.available for e in [*binary.values(), *sensors.values()]))
+        self.coordinator.async_run_extra.assert_not_awaited()
+
+    async def test_hdmi_without_confirmed_ports_is_not_actionable(self):
+        selector = self.entities(self.module.selects)["hdmi"]
+        for ports in (None, [], ["HDMI5"]):
+            self.extras["selectable_ports"] = ports
+            self.assertEqual(selector.options, [])
+            self.assertFalse(selector.available)
+            with self.assertRaises(HAError):
+                await selector.async_select_option("HDMI1")
         self.coordinator.async_run_extra.assert_not_awaited()
 
     def test_lux_has_units_but_raw_audio_is_opt_in_diagnostic_only(self):

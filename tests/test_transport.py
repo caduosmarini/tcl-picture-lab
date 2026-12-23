@@ -2,8 +2,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from custom_components.tcl_picture_lab.transport import HomeAssistantADB, TransportError
-from custom_components.tcl_picture_lab.protocol import PictureController, UnsupportedFirmware
+from legacy.transport import HomeAssistantADB, TransportError
+from legacy.protocol import PictureController, UnsupportedFirmware
 from test_protocol import FakeShell
 
 

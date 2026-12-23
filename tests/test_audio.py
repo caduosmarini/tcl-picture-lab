@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import unittest
 
-from custom_components.tcl_picture_lab.audio import ARC, AUDIO_COMMAND, TV, parse_audio, parse_route
+from legacy.audio import ARC, AUDIO_COMMAND, TV, parse_audio, parse_route
 
 
 ROUTE = {TV: "Devices: speaker(2)", ARC: "Devices: hdmi_earc(40001)"}

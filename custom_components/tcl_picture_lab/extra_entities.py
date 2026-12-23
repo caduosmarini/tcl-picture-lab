@@ -1,11 +1,11 @@
-"""Display shared ADB observations and delegate writes to coordinator guards."""
+"""Display shared HTTP observations and delegate writes to coordinator guards."""
 
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .picture_extras import mode_options
 
 _PORTS = {f"HDMI{i}": f"HDMI{i}" for i in range(1, 5)}
-_ROUTES = {name: name for name in ("ARC/eARC", "Alto-falantes da TV")}
+AUDIO_ROUTES = {name: name for name in ("ARC/eARC", "Alto-falantes da TV")}
 _POWER_FLAGS = {
     "wake_on_play": "Ligar a TV pela reprodução HDMI-CEC",
     "standby_on_sleep": "Colocar dispositivos HDMI-CEC em espera com a TV",
@@ -38,7 +38,7 @@ class _Extra(CoordinatorEntity):
 class _Reading(_Extra):
     @property
     def available(self):
-        return super().available and self.coordinator.adb_active and self._value is not None
+        return super().available and self.coordinator.panel_active and self._value is not None
 
 
 class _Control(_Extra):
@@ -84,7 +84,7 @@ def sensors(coordinator, entry_id):
     class Reading(_Reading, SensorEntity):
         @property
         def native_value(self):
-            return self._value
+            return self._value if self.available else None
 
     class Illuminance(Reading):
         _attr_device_class = SensorDeviceClass.ILLUMINANCE
@@ -154,9 +154,9 @@ def selects(coordinator, entry_id):
             if self.key == "picture_mode":
                 return mode_options(self.coordinator.data["values"].get("picture_mode"))
             if self.key == "hdmi":
-                ports = self.coordinator.data.get("extras", {}).get("selectable_ports", ())
+                ports = self.coordinator.data.get("extras", {}).get("selectable_ports") or ()
                 return {port: port for port in _PORTS if port in ports}
-            return _ROUTES
+            return AUDIO_ROUTES
 
         @property
         def options(self):
@@ -164,7 +164,7 @@ def selects(coordinator, entry_id):
 
         @property
         def available(self):
-            return super().available and (self.key != "picture_mode" or len(self._choices) > 1)
+            return super().available and len(self._choices) >= (2 if self.key == "picture_mode" else 1)
 
         @property
         def current_option(self):

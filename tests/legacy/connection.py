@@ -3,8 +3,9 @@
 from ipaddress import ip_address
 import re
 
-from .const import CONF_ADB_ENTRY_ID
 from .wifi_discovery import async_discover_wifi_port
+
+CONF_ADB_ENTRY_ID = "adb_entry_id"
 
 # The Android TV WirelessDebuggingFragment calls IAdbManager.getAdbWirelessPort.
 # Transaction numbers are NOT stable. Verified against the actual Android 14

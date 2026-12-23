@@ -9,10 +9,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from custom_components.tcl_picture_lab import audio, direct_audio
+from legacy import audio, direct_audio
 from custom_components.tcl_picture_lab.context import ContextError
-from custom_components.tcl_picture_lab.protocol import REFERENCE_PROFILE
-from custom_components.tcl_picture_lab.transport import TransportError
+from legacy.protocol import REFERENCE_PROFILE
+from legacy.transport import TransportError
 
 
 READ = direct_audio.STATE_COMMAND

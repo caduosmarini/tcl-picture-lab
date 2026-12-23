@@ -3,21 +3,47 @@
     "step": {
       "user": {
         "title": "TCL Picture Lab",
-        "description": "Select an Android Debug Bridge media player. Start in read-only mode and verify the readings. Enabling controls permits experimental changes over ADB.",
-        "data": {"adb_entity": "Android Debug Bridge entity", "enable_writes": "Allow TV controls for picture, audio, inputs, HDMI-CEC and power"}
+        "description": "Enter the address and password of Picture Lab Bridge on the TV. HTTP sends credentials without encryption. Use a dedicated password on a trusted local network.",
+        "data": {
+          "host": "TV private IPv4 address",
+          "port": "HTTP port",
+          "password": "Panel password",
+          "allow_writes": "Allow picture and audio adjustments",
+          "signal_sensor": "Optional active video signal sensor (SDR/HDR)"
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure the TV panel",
+        "description": "Enter the address and password of Picture Lab Bridge on the TV. HTTP sends credentials without encryption. Use a dedicated password on a trusted local network.",
+        "data": {
+          "host": "TV private IPv4 address",
+          "port": "HTTP port",
+          "password": "Panel password",
+          "allow_writes": "Allow picture and audio adjustments",
+          "signal_sensor": "Optional active video signal sensor (SDR/HDR)"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Connect to the TV panel",
+        "description": "Enter the address and password of Picture Lab Bridge on the TV. HTTP sends credentials without encryption. Use a dedicated password on a trusted local network.",
+        "data": {
+          "host": "TV private IPv4 address",
+          "port": "HTTP port",
+          "password": "Panel password",
+          "allow_writes": "Allow picture and audio adjustments",
+          "signal_sensor": "Optional active video signal sensor (SDR/HDR)"
+        }
       }
     },
-    "error": {"invalid_adb_entity": "Select a media_player entity from Android Debug Bridge."},
-    "abort": {"already_configured": "This ADB entity is already configured."}
-  },
-  "options": {
-    "step": {
-      "init": {
-        "title": "Inputs, signal and write permission",
-        "description": "Use {} for automatic HDMI and TCL Channel Plus detection, or enter a JSON map of confirmed IDs. The optional sensor must report the active video format. Automatic SDR brightness has its own switch.",
-        "data": {"enable_writes": "Allow TV controls for picture, audio, inputs, HDMI-CEC and power", "input_map": "Confirmed input map (JSON)", "signal_sensor": "Verified active video format sensor"}
-      }
+    "error": {
+      "invalid_host": "Enter the TV's private IPv4 address without a protocol or port.",
+      "invalid_auth": "Check the TV panel password.",
+      "cannot_connect": "Unable to read the TV state. Check the network, the panel and the app's helper on the TV."
     },
-    "error": {"invalid_input_map": "Invalid map. Each input requires a list of distinct confirmed IDs."}
+    "abort": {
+      "already_configured": "This panel is already configured.",
+      "reconfigure_successful": "Panel reconfigured.",
+      "reauth_successful": "Panel connection updated."
+    }
   }
 }

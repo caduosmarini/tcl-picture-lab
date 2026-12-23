@@ -2,7 +2,7 @@
 
 import re
 
-from .context import ContextError
+from custom_components.tcl_picture_lab.context import ContextError
 from .picture_extras import FOCUS, mode_options
 from .protocol import DISPLAY_JAR, REFERENCE_PROFILE, DisplayError, Shell, UnsupportedFirmware, parse_parcel
 from .source_probe import TCL_HDMI, PictureObservation, SourceProbe

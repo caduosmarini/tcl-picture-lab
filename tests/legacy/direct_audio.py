@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable
 import re
 
 from .audio import ARC, OUTPUT_SETTING, ROUTE_COMMAND, TV, parse_route
-from .context import ContextError
+from custom_components.tcl_picture_lab.context import ContextError
 from .protocol import DISPLAY_JAR, REFERENCE_PROFILE, Shell
 
 _FIRMWARE = "V8-T653T01-LF1V632"

@@ -6,7 +6,8 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from custom_components.tcl_picture_lab.ambient import AmbientBacklight, LIGHT_COMMAND, parse_light
+from custom_components.tcl_picture_lab.ambient import AmbientBacklight
+from legacy.ambient import LIGHT_COMMAND, parse_light
 from custom_components.tcl_picture_lab.context import VideoContext
 from custom_components.tcl_picture_lab.source_probe import ambient_backlight
 

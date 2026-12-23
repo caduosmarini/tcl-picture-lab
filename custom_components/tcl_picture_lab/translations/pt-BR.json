@@ -3,21 +3,47 @@
     "step": {
       "user": {
         "title": "TCL Picture Lab",
-        "description": "Selecione um reprodutor de mídia da integração Android Debug Bridge. Comece em modo de leitura e confira os valores. A autorização inclui ajustes experimentais via ADB.",
-        "data": {"adb_entity": "Entidade Android Debug Bridge", "enable_writes": "Permitir ajustes de imagem, som, entradas, HDMI-CEC e energia"}
+        "description": "Informe o endereço e a senha do Picture Lab Bridge instalado na TV. O HTTP transmite a senha sem criptografia. Use uma senha exclusiva em uma rede local confiável.",
+        "data": {
+          "host": "Endereço IPv4 privado da TV",
+          "port": "Porta HTTP",
+          "password": "Senha do painel",
+          "allow_writes": "Permitir ajustes de imagem e som",
+          "signal_sensor": "Sensor opcional do sinal de vídeo ativo (SDR/HDR)"
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigurar o painel da TV",
+        "description": "Informe o endereço e a senha do Picture Lab Bridge instalado na TV. O HTTP transmite a senha sem criptografia. Use uma senha exclusiva em uma rede local confiável.",
+        "data": {
+          "host": "Endereço IPv4 privado da TV",
+          "port": "Porta HTTP",
+          "password": "Senha do painel",
+          "allow_writes": "Permitir ajustes de imagem e som",
+          "signal_sensor": "Sensor opcional do sinal de vídeo ativo (SDR/HDR)"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Conectar ao painel da TV",
+        "description": "Informe o endereço e a senha do Picture Lab Bridge instalado na TV. O HTTP transmite a senha sem criptografia. Use uma senha exclusiva em uma rede local confiável.",
+        "data": {
+          "host": "Endereço IPv4 privado da TV",
+          "port": "Porta HTTP",
+          "password": "Senha do painel",
+          "allow_writes": "Permitir ajustes de imagem e som",
+          "signal_sensor": "Sensor opcional do sinal de vídeo ativo (SDR/HDR)"
+        }
       }
     },
-    "error": {"invalid_adb_entity": "Selecione uma entidade media_player da integração Android Debug Bridge."},
-    "abort": {"already_configured": "Esta entidade ADB já está configurada."}
-  },
-  "options": {
-    "step": {
-      "init": {
-        "title": "Entradas, sinal e permissão de ajustes",
-        "description": "Use {} para detectar HDMI e TCL Channel Plus automaticamente ou informe um mapa JSON de IDs confirmados. O sensor opcional deve informar o formato de vídeo ativo. O brilho automático em SDR tem um interruptor próprio.",
-        "data": {"enable_writes": "Permitir ajustes de imagem, som, entradas, HDMI-CEC e energia", "input_map": "Mapa de entradas confirmado (JSON)", "signal_sensor": "Sensor validado do formato de vídeo ativo"}
-      }
+    "error": {
+      "invalid_host": "Informe apenas o IPv4 privado da TV, sem protocolo ou porta.",
+      "invalid_auth": "Confira a senha do painel da TV.",
+      "cannot_connect": "Não foi possível ler o estado. Confira a rede, o painel e o auxiliar do app na TV."
     },
-    "error": {"invalid_input_map": "Mapa inválido. Cada entrada precisa de uma lista de IDs distintos e confirmados."}
+    "abort": {
+      "already_configured": "Este painel já está configurado.",
+      "reconfigure_successful": "Painel reconfigurado.",
+      "reauth_successful": "Conexão com o painel atualizada."
+    }
   }
 }

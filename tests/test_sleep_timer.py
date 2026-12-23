@@ -3,7 +3,7 @@
 import unittest
 from unittest.mock import AsyncMock
 
-from custom_components.tcl_picture_lab.sleep_timer import READ_TIMER, SleepTimer, TimerError, read_timer, set_timer
+from legacy.sleep_timer import READ_TIMER, SleepTimer, TimerError, read_timer, set_timer
 
 
 def reported(sleep=1139000, screen=600000, attentive=-1, user=10):

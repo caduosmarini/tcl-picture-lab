@@ -5,11 +5,11 @@ import subprocess
 import unittest
 
 from custom_components.tcl_picture_lab.context import ContextError
-from custom_components.tcl_picture_lab.picture_extras import (
+from legacy.picture_extras import (
     FOCUS, mode_options, set_filter, set_temporary_backlight,
 )
-from custom_components.tcl_picture_lab.protocol import DisplayError, SETTINGS, UnsupportedFirmware
-from custom_components.tcl_picture_lab.source_probe import (
+from legacy.protocol import DisplayError, SETTINGS, UnsupportedFirmware
+from legacy.source_probe import (
     INPUT_PROPERTY, POWER_COMMAND, PictureObservation, SourceObservation, SourceProbe,
 )
 from test_protocol import FakeShell, parcel

@@ -3,9 +3,9 @@
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from custom_components.tcl_picture_lab.hdmi import HDMI_COMMAND, parse_hdmi, select_hdmi, set_cec
-from custom_components.tcl_picture_lab.source_probe import HDMI_COMMAND as SOURCE_COMMAND, SourceProbe
-from custom_components.tcl_picture_lab.transport import TransportError
+from legacy.hdmi import HDMI_COMMAND, parse_hdmi, select_hdmi, set_cec
+from legacy.source_probe import HDMI_COMMAND as SOURCE_COMMAND, SourceProbe
+from legacy.transport import TransportError
 
 
 SERVICE = "com.tcl.tvinput/.TvPassThroughService/"
@@ -80,7 +80,7 @@ class HdmiStatesTests(unittest.TestCase):
 
 class HdmiActionTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        sleep = patch("custom_components.tcl_picture_lab.hdmi.asyncio.sleep", new_callable=AsyncMock)
+        sleep = patch("legacy.hdmi.asyncio.sleep", new_callable=AsyncMock)
         sleep.start()
         self.addCleanup(sleep.stop)
 

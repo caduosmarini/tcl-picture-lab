@@ -5,7 +5,7 @@ import subprocess
 import unittest
 
 from custom_components.tcl_picture_lab.context import ContextError
-from custom_components.tcl_picture_lab.source_probe import (
+from legacy.source_probe import (
     CHANNEL_PLUS, CHANNEL_PLUS_CHECK,
     APP_COMMAND, HDMI_COMMAND, INPUT_PROPERTY, POWER_COMMAND, SourceProbe, ambient_backlight,
     hdmi_source, input_identifier, normalize_signal, parse_input_map, screen_is_on,

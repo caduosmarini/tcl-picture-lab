@@ -8,11 +8,11 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
-from custom_components.tcl_picture_lab.connection import (
+from legacy.connection import (
     NETWORK_COMMAND, _FRAMEWORK_SHA256, connection_details, parse_network,
 )
-from custom_components.tcl_picture_lab.const import CONF_ADB_ENTRY_ID
-from custom_components.tcl_picture_lab.features import parse_extras
+from legacy.connection import CONF_ADB_ENTRY_ID
+from legacy.features import parse_extras
 
 
 # Documentation address blocks only. The ADB server is separate from the TV.

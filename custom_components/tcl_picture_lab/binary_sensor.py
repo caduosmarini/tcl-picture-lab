@@ -38,7 +38,7 @@ class ActiveSource(CoordinatorEntity, BinarySensorEntity):
     def available(self):
         observation = self.coordinator.observation
         return bool(
-            super().available and self.coordinator.adb_active
+            super().available and self.coordinator.panel_active
             and observation and observation.current_identified
             and observation.input.source in SOURCE_NAMES
             and "picture_mode" in self.coordinator.data["values"]

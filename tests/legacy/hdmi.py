@@ -4,7 +4,7 @@ import asyncio
 import re
 from urllib.parse import quote
 
-from .context import ContextError
+from custom_components.tcl_picture_lab.context import ContextError
 from .protocol import Shell
 from .source_probe import SourceProbe
 

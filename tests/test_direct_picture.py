@@ -8,12 +8,12 @@ import unittest
 from unittest.mock import AsyncMock
 
 from custom_components.tcl_picture_lab.context import ContextError
-from custom_components.tcl_picture_lab.direct_picture import set_mode, supported
-from custom_components.tcl_picture_lab.protocol import DisplayError, REFERENCE_PROFILE, SETTINGS, UnsupportedFirmware
-from custom_components.tcl_picture_lab.source_probe import (
+from legacy.direct_picture import set_mode, supported
+from legacy.protocol import DisplayError, REFERENCE_PROFILE, SETTINGS, UnsupportedFirmware
+from legacy.source_probe import (
     INPUT_PROPERTY, POWER_COMMAND, PictureObservation, SourceObservation, SourceProbe,
 )
-from custom_components.tcl_picture_lab.transport import TransportError
+from legacy.transport import TransportError
 from test_protocol import parcel
 from test_source_probe import SHELL, controller, logical, power
 

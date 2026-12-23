@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from custom_components.tcl_picture_lab import wifi_discovery as discovery
+from legacy import wifi_discovery as discovery
 
 
 TV = "192.0.2.10"

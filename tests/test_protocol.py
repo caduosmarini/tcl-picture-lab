@@ -1,17 +1,9 @@
 """Offline tests against an emulated ADB shell. No networking or HA imports."""
 from __future__ import annotations
 
-import importlib.util
-import pathlib
-import sys
 import unittest
 
-path = pathlib.Path(__file__).parents[1] / "custom_components/tcl_picture_lab/protocol.py"
-spec = importlib.util.spec_from_file_location("protocol", path)
-assert spec and spec.loader
-protocol = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = protocol
-spec.loader.exec_module(protocol)
+from legacy import protocol
 
 
 def parcel(value, status=0):
